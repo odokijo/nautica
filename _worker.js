@@ -169,13 +169,10 @@ export default {
       applyHost(request.headers.get("Host"), env);
 
       if (request.method === "OPTIONS") {
-        // Ganti baris ini:
-// return new Response(btoa(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
-
-// Menjadi:
-return new Response(encodeBase64UTF8(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
+        return new Response(null, { status: 204, headers: CORS_HEADER_OPTIONS });
       }
 
+      
       // ---- 1. CEK IP KLIEN (/api/v1/myip) ----
       if (url.pathname === "/api/v1/myip" || url.pathname === "/api/v1/myip/") {
         const clientIP = request.headers.get("cf-connecting-ip") || "unknown";
@@ -229,12 +226,12 @@ return new Response(encodeBase64UTF8(result.join("\n")), { headers: CORS_HEADER_
       }
 
       // ---- 3. HALAMAN WEB GENERATOR (/sub atau /sub/0) ----
-      if (url.pathname.startsWith("/sub")) {
+
+if (url.pathname.startsWith("/sub")) {
         const pageMatch = url.pathname.match(/^\/sub\/(\d+)$/);
         const page = parseInt(pageMatch ? pageMatch[1] : "0", 10);
         const actualHost = getActualHost(request);
         const countryFilter = url.searchParams.get("cc")?.toUpperCase().split(",");
-
         let proxyList = await getProxyList(proxyBankUrl);
         if (countryFilter) {
           proxyList = proxyList.filter((p) => countryFilter.includes(p.country));
@@ -285,17 +282,10 @@ return new Response(encodeBase64UTF8(result.join("\n")), { headers: CORS_HEADER_
           }
         }
 
-function encodeBase64UTF8(str) {
-  const bytes = new TextEncoder().encode(str);
-  let binary = "";
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
         if (filterFormat === "v2ray") {
-          return new Response(btoa(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
+          return new Response(encodeBase64UTF8(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
+        }
+
         }
         if (["clash", "sfa", "bfr"].includes(filterFormat)) {
           const res = await fetch(CONVERTER_URL, {
@@ -775,11 +765,20 @@ function buildWebUI(actualHost, proxyList, page) {
     </footer>
   </div>
 
-  <script>
-    function copyText(text) {
-      navigator.clipboard.writeText(text).then(() => alert("Konfigurasi berhasil disalin!"));
-    }
-  </script>
-</body>
-</html>`;
+    <script>
+      function copyText(text) {
+        navigator.clipboard.writeText(text).then(() => alert("Konfigurasi berhasil disalin!"));
+      }
+    </script>
+  </body>
+  </html>`;
+}
+
+function encodeBase64UTF8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
 }
