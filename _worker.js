@@ -132,8 +132,12 @@ function generateAccountLinks(uuid, actualHost, proxy, indexLabel = 1) {
           tls: isTLS ? "tls" : "",
           sni: isTLS ? actualHost : "",
         };
-        links.push("vmess://" + btoa(JSON.stringify(vmessConfig)));
-      } else {
+        // Ganti baris ini:
+// links.push("vmess://" + btoa(JSON.stringify(vmessConfig)));
+
+// Menjadi:
+links.push("vmess://" + encodeBase64UTF8(JSON.stringify(vmessConfig)));
+ } else {
         // Format URI standar untuk VLESS dan Trojan
         const uri = new URL(`${protocol}://${uuid}@${actualHost}:${port}`);
         uri.searchParams.set("encryption", "none");
@@ -165,7 +169,11 @@ export default {
       applyHost(request.headers.get("Host"), env);
 
       if (request.method === "OPTIONS") {
-        return new Response(null, { status: 204, headers: CORS_HEADER_OPTIONS });
+        // Ganti baris ini:
+// return new Response(btoa(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
+
+// Menjadi:
+return new Response(encodeBase64UTF8(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
       }
 
       // ---- 1. CEK IP KLIEN (/api/v1/myip) ----
@@ -276,6 +284,15 @@ export default {
             }
           }
         }
+
+function encodeBase64UTF8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
 
         if (filterFormat === "v2ray") {
           return new Response(btoa(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
