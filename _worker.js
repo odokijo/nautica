@@ -172,6 +172,31 @@ export default {
         return new Response(null, { status: 204, headers: CORS_HEADER_OPTIONS });
       }
 
+      // ---- CEK STATUS PROXY (/check?target=IP:PORT) ----
+      if (url.pathname === "/check") {
+        const target = url.searchParams.get("target") || "";
+        const [ip, port] = target.split(":");
+        if (!ip) {
+          return new Response(JSON.stringify({ proxyip: false }), {
+            status: 400,
+            headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" },
+          });
+        }
+        const startTime = Date.now();
+        try {
+          const checkRes = await fetch(`https://cprx-ku6.vercel.${"app"}/api/check?ip=${ip}&port=${port || 443}`);
+          const data = await checkRes.json();
+          const latency = data.delay || (Date.now() - startTime);
+          return new Response(
+            JSON.stringify({ proxyip: Boolean(data.proxyip || data.status === "ACTIVE"), latency }),
+            { headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" } }
+          );
+        } catch (e) {
+          return new Response(JSON.stringify({ proxyip: false }), {
+            headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" },
+          });
+        }
+      }
       
       // ---- 1. CEK IP KLIEN (/api/v1/myip) ----
       if (url.pathname === "/api/v1/myip" || url.pathname === "/api/v1/myip/") {
@@ -189,11 +214,18 @@ export default {
         );
       }
 
-      // ---- 2. ROUTING KONEKSI WEBSOCKET (TUNNEL) ----
+           // ---- 2. ROUTING KONEKSI WEBSOCKET (TUNNEL) ----
       if (request.headers.get("Upgrade") === "websocket") {
         const path = url.pathname;
 
-        // Routing per negara (contoh: /ID, /SG1, /JP2)
+        // 1. Routing langsung /IP-PORT (contoh: /103.193.179.158-443)
+        const ipPortMatch = path.match(/^\/(\d+\.\d+\.\d+\.\d+)[:=-](\d+)$/);
+        if (ipPortMatch) {
+          proxyIP = `${ipPortMatch[1]}:${ipPortMatch[2]}`;
+          return await websocketHandler(request);
+        }
+
+        // 2. Routing per negara (contoh: /ID, /SG1, /JP2)
         const countryMatch = path.match(/^\/([A-Z]{2})(\d+)?$/i);
         if (countryMatch) {
           const countryCode = countryMatch[1].toUpperCase();
@@ -205,6 +237,18 @@ export default {
           proxyIP = `${selected.proxyIP}:${selected.proxyPort}`;
           return await websocketHandler(request);
         }
+
+        // 3. Routing acak semua negara (/ALL atau /PUTAR)
+        if (/^\/(ALL|PUTAR)(\d+)?$/i.test(path)) {
+          const proxies = await getProxyList(proxyBankUrl);
+          if (!proxies.length) return new Response("Daftar proxy kosong", { status: 404 });
+          const selected = proxies[Math.floor(Math.random() * proxies.length)];
+          proxyIP = `${selected.proxyIP}:${selected.proxyPort}`;
+          return await websocketHandler(request);
+        }
+
+        return new Response("Path WebSocket tidak valid", { status: 400 });
+      }
 
         // Routing acak semua negara (/ALL atau /PUTAR)
         if (/^\/(ALL|PUTAR)(\d+)?$/i.test(path)) {
@@ -225,19 +269,28 @@ export default {
         return new Response("Path WebSocket tidak valid", { status: 400 });
       }
 
-      // ---- 3. HALAMAN WEB GENERATOR (/sub atau /sub/0) ----
-
-if (url.pathname.startsWith("/sub")) {
+            // ---- 3. HALAMAN WEB GENERATOR (/sub atau /sub/0) ----
+      if (url.pathname.startsWith("/sub")) {
         const pageMatch = url.pathname.match(/^\/sub\/(\d+)$/);
         const page = parseInt(pageMatch ? pageMatch[1] : "0", 10);
         const actualHost = getActualHost(request);
         const countryFilter = url.searchParams.get("cc")?.toUpperCase().split(",");
+        const searchQuery = (url.searchParams.get("q") || "").trim().toLowerCase();
+
         let proxyList = await getProxyList(proxyBankUrl);
         if (countryFilter) {
           proxyList = proxyList.filter((p) => countryFilter.includes(p.country));
         }
+        if (searchQuery) {
+          proxyList = proxyList.filter(
+            (p) =>
+              p.country.toLowerCase().includes(searchQuery) ||
+              p.org.toLowerCase().includes(searchQuery) ||
+              p.proxyIP.includes(searchQuery)
+          );
+        }
 
-        return new Response(buildWebUI(actualHost, proxyList, page), {
+        return new Response(buildWebUI(actualHost, proxyList, page, searchQuery), {
           status: 200,
           headers: { "Content-Type": "text/html;charset=utf-8" },
         });
@@ -702,33 +755,42 @@ function shuffleArray(array) {
   }
 }
 
-function buildWebUI(actualHost, proxyList, page) {
+function buildWebUI(actualHost, proxyList, page, searchQuery = "") {
   const startIndex = PROXY_PER_PAGE * page;
   const totalPages = Math.max(1, Math.ceil(proxyList.length / PROXY_PER_PAGE));
   const uuid = crypto.randomUUID();
+  const querySuffix = searchQuery ? `?q=${encodeURIComponent(searchQuery)}` : "";
 
   let cardsHtml = "";
   for (let i = startIndex; i < startIndex + PROXY_PER_PAGE; i++) {
     const proxy = proxyList[i];
     if (!proxy) break;
 
+    const targetIpPort = `${proxy.proxyIP}:${proxy.proxyPort}`;
     const links = generateAccountLinks(uuid, actualHost, proxy, i + 1);
     const labels = ["VMess TLS", "VLESS TLS", "Trojan TLS", "VMess NTLS", "VLESS NTLS", "Trojan NTLS"];
 
     const buttonsHtml = links
       .map((link, idx) => {
         const safeLink = link.replace(/"/g, "&quot;");
-        return `<button type="button" data-link="${safeLink}" onclick="copyFromBtn(this)" class="px-3 py-1.5 text-xs font-medium rounded bg-blue-600 hover:bg-blue-500 active:bg-emerald-600 text-white transition cursor-pointer">${labels[idx]}</button>`;
+        return `<button type="button" data-link="${safeLink}" onclick="copyFromBtn(this)" class="px-3 py-1.5 text-xs font-medium rounded bg-blue-600 hover:bg-blue-500 text-white transition cursor-pointer">${labels[idx]}</button>`;
       })
       .join("");
 
     cardsHtml += `
-      <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 shadow">
-        <div class="flex justify-between items-center mb-2">
-          <span class="font-semibold text-base">${getFlagEmoji(proxy.country)} ${proxy.org}</span>
-          <span class="text-xs px-2 py-0.5 rounded bg-slate-700 text-slate-300">${proxy.proxyIP}:${proxy.proxyPort}</span>
+      <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 shadow flex flex-col justify-between">
+        <div>
+          <div class="flex justify-between items-center mb-2 gap-2">
+            <span class="font-semibold text-base">${getFlagEmoji(proxy.country)} ${proxy.org}</span>
+            <span class="text-xs px-2 py-0.5 rounded bg-slate-700 text-slate-300 shrink-0">${targetIpPort}</span>
+          </div>
+          <div class="flex flex-wrap gap-2 mt-3">${buttonsHtml}</div>
         </div>
-        <div class="flex flex-wrap gap-2 mt-3">${buttonsHtml}</div>
+        <div class="mt-4 pt-3 border-t border-slate-700/70 flex items-center justify-between">
+          <button type="button" onclick="checkProxyStatus(this, '${targetIpPort}')" class="w-full py-2 px-3 text-xs font-semibold rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 transition cursor-pointer">
+            Cek Status Proxy
+          </button>
+        </div>
       </div>`;
   }
 
@@ -745,22 +807,37 @@ function buildWebUI(actualHost, proxyList, page) {
     <header class="mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-800 pb-4">
       <div>
         <h1 class="text-2xl font-bold text-blue-400">Cloudflare Worker Proxy</h1>
-        <p class="text-sm text-slate-400">Sumber Proxy: FoolVPN • Total Aktif: ${proxyList.length} • Halaman ${page + 1}/${totalPages}</p>
+        <p class="text-sm text-slate-400">Sumber Proxy: FoolVPN • Total Tersedia: ${proxyList.length} • Halaman ${page + 1}/${totalPages}</p>
       </div>
       <div class="flex gap-2">
-        <a href="/api/v1/sub?cc=ID,SG&format=raw" target="_blank" class="px-3 py-1.5 text-xs bg-emerald-600 hover:bg-emerald-500 rounded font-medium">API Raw (ID/SG)</a>
-        <a href="/api/v1/sub?cc=ID,SG&format=clash" target="_blank" class="px-3 py-1.5 text-xs bg-purple-600 hover:bg-purple-500 rounded font-medium">API Clash</a>
+        <a href="/api/v1/sub?cc=ID,SG&format=raw" target="_blank" class="px-3 py-2 text-xs bg-emerald-600 hover:bg-emerald-500 rounded-lg font-medium">API Raw (ID/SG)</a>
+        <a href="/api/v1/sub?cc=ID,SG&format=clash" target="_blank" class="px-3 py-2 text-xs bg-purple-600 hover:bg-purple-500 rounded-lg font-medium">API Clash</a>
       </div>
     </header>
 
+    <!-- KOLOM PENCARIAN PROXY -->
+    <form action="/sub/0" method="GET" class="mb-6 flex flex-col sm:flex-row gap-3">
+      <input
+        type="text"
+        name="q"
+        value="${searchQuery.replace(/"/g, "&quot;")}"
+        placeholder="Cari negara (ID, SG, JP), ISP (DigitalOcean, Alibaba), atau IP..."
+        class="flex-1 px-4 py-3.5 text-base rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-400 focus:outline-none focus:border-blue-500"
+      />
+      <button type="submit" class="px-8 py-3.5 text-base font-bold rounded-xl bg-blue-600 hover:bg-blue-500 text-white transition cursor-pointer shrink-0">
+        Cari Proxy
+      </button>
+      ${searchQuery ? `<a href="/sub" class="px-5 py-3.5 text-base font-semibold rounded-xl bg-slate-700 hover:bg-slate-600 text-center text-slate-200 shrink-0">Reset</a>` : ""}
+    </form>
+
     <main class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      ${cardsHtml || "<p class='text-slate-400'>Tidak ada proxy ditemukan.</p>"}
+      ${cardsHtml || "<p class='text-slate-400 col-span-2 text-center py-8'>Tidak ada proxy yang cocok dengan pencarian Anda.</p>"}
     </main>
 
     <footer class="mt-8 flex justify-between items-center text-sm">
-      <a href="/sub/${Math.max(0, page - 1)}" class="px-4 py-2 bg-slate-800 border border-slate-700 rounded hover:bg-slate-700 ${page === 0 ? "pointer-events-none opacity-40" : ""}">← Sebelumnya</a>
+      <a href="/sub/${Math.max(0, page - 1)}${querySuffix}" class="px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg hover:bg-slate-700 ${page === 0 ? "pointer-events-none opacity-40" : ""}">← Sebelumnya</a>
       <span class="text-slate-400">Halaman ${page + 1} dari ${totalPages}</span>
-      <a href="/sub/${page + 1}" class="px-4 py-2 bg-slate-800 border border-slate-700 rounded hover:bg-slate-700 ${page + 1 >= totalPages ? "pointer-events-none opacity-40" : ""}">Berikutnya →</a>
+      <a href="/sub/${page + 1}${querySuffix}" class="px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg hover:bg-slate-700 ${page + 1 >= totalPages ? "pointer-events-none opacity-40" : ""}">Berikutnya →</a>
     </footer>
   </div>
 
@@ -803,10 +880,34 @@ function buildWebUI(actualHost, proxyList, page) {
       }
       document.body.removeChild(textarea);
     }
+
+    async function checkProxyStatus(btn, target) {
+      btn.disabled = true;
+      btn.innerText = "Mengecek...";
+      btn.className = "w-full py-2 px-3 text-xs font-semibold rounded-lg bg-amber-600 text-white cursor-wait";
+
+      try {
+        const res = await fetch("/check?target=" + encodeURIComponent(target));
+        const data = await res.json();
+        if (data.proxyip) {
+          btn.innerText = "ON (" + data.latency + " ms)";
+          btn.className = "w-full py-2 px-3 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer";
+        } else {
+          btn.innerText = "OFF (Dead)";
+          btn.className = "w-full py-2 px-3 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer";
+        }
+      } catch (e) {
+        btn.innerText = "OFF (Dead)";
+        btn.className = "w-full py-2 px-3 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer";
+      } finally {
+        btn.disabled = false;
+      }
+    }
   </script>
 </body>
 </html>`;
 }
+
 
 function encodeBase64UTF8(str) {
   const bytes = new TextEncoder().encode(str);
