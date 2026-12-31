@@ -285,7 +285,7 @@ if (url.pathname.startsWith("/sub")) {
         if (filterFormat === "v2ray") {
           return new Response(encodeBase64UTF8(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
         }
-        
+
         if (["clash", "sfa", "bfr"].includes(filterFormat)) {
           const res = await fetch(CONVERTER_URL, {
             method: "POST",
@@ -716,10 +716,10 @@ function buildWebUI(actualHost, proxyList, page) {
     const labels = ["VMess TLS", "VLESS TLS", "Trojan TLS", "VMess NTLS", "VLESS NTLS", "Trojan NTLS"];
 
     const buttonsHtml = links
-      .map(
-        (link, idx) =>
-          `<button onclick="copyText('${link}')" class="px-3 py-1.5 text-xs font-medium rounded bg-blue-600 hover:bg-blue-500 text-white transition">${labels[idx]}</button>`
-      )
+      .map((link, idx) => {
+        const safeLink = link.replace(/"/g, "&quot;");
+        return `<button type="button" data-link="${safeLink}" onclick="copyFromBtn(this)" class="px-3 py-1.5 text-xs font-medium rounded bg-blue-600 hover:bg-blue-500 active:bg-emerald-600 text-white transition cursor-pointer">${labels[idx]}</button>`;
+      })
       .join("");
 
     cardsHtml += `
@@ -738,7 +738,7 @@ function buildWebUI(actualHost, proxyList, page) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Proxy Panel - ${actualHost}</title>
-    <script src="https://cdn.tailwindcss.${"com"}"></script>
+  <script src="https://cdn.tailwindcss.${"com"}"></script>
 </head>
 <body class="bg-slate-900 text-slate-100 min-h-screen p-4 md:p-8">
   <div class="max-w-4xl mx-auto">
@@ -764,13 +764,48 @@ function buildWebUI(actualHost, proxyList, page) {
     </footer>
   </div>
 
-    <script>
-      function copyText(text) {
-        navigator.clipboard.writeText(text).then(() => alert("Konfigurasi berhasil disalin!"));
+  <script>
+    function copyFromBtn(btn) {
+      const text = btn.getAttribute("data-link");
+      const origText = btn.innerText;
+
+      function onSuccess() {
+        btn.innerText = "Tersalin!";
+        btn.classList.remove("bg-blue-600");
+        btn.classList.add("bg-emerald-600");
+        setTimeout(() => {
+          btn.innerText = origText;
+          btn.classList.remove("bg-emerald-600");
+          btn.classList.add("bg-blue-600");
+        }, 1200);
       }
-    </script>
-  </body>
-  </html>`;
+
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(onSuccess).catch(() => fallbackCopy(text, onSuccess));
+      } else {
+        fallbackCopy(text, onSuccess);
+      }
+    }
+
+    function fallbackCopy(text, callback) {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      try {
+        document.execCommand("copy");
+        callback();
+      } catch (err) {
+        prompt("Salin manual konfigurasi di bawah ini:", text);
+      }
+      document.body.removeChild(textarea);
+    }
+  </script>
+</body>
+</html>`;
 }
 
 function encodeBase64UTF8(str) {
