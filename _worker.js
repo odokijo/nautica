@@ -615,192 +615,38 @@ function arrayBufferToHex(buffer) {
   return [...new Uint8Array(buffer)].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
 
+// ============================================================
+// PARSER PROTOKOL (P1=VLESS, P2=TROJAN, P3=SS, P4=VMESS)
+// ============================================================
 async function detectProtocol(buffer, vmessUuid) {
-  if (await isVMess(buffer, vmessUuid)) return PROTOCOLS_MAP.P4;
-  if (buffer.byteLength >= DETECTION_PATTERNS.BUFFER_MIN_SIZE) {
-    const delimiter = buffer.slice(DETECTION_PATTERNS.DELIMITER_OFFSET, DETECTION_PATTERNS.DELIMITER_OFFSET + 4);
-    if (delimiter[0] === DETECTION_PATTERNS.DELIMITER_P1[0] && delimiter[1] === DETECTION_PATTERNS.DELIMITER_P1[1]) {
-      if (
-        DETECTION_PATTERNS.DELIMITER_P1_CHECK.includes(delimiter[2]) &&
-        DETECTION_PATTERNS.DELIMITER_P1_CHECK.concat([0x04]).includes(delimiter[3])
-      ) {
-        return PROTOCOLS_MAP.P1;
-      }
-    }
+  // 1. Cek Trojan (56 byte hex SHA224 + \r\n di index 56,57)
+  if (buffer.byteLength >= 58 && buffer[56] === 0x0d && buffer[57] === 0x0a) {
+    return PROTOCOLS_MAP.P2;
   }
-  const uuidCheck = buffer.slice(1, 17);
-  const hexString = arrayBufferToHex(uuidCheck.buffer);
-  if (DETECTION_PATTERNS.UUID_V4_REGEX.test(hexString)) return PROTOCOLS_MAP.P2;
-  return PROTOCOLS_MAP.P3;
-}
 
-async function isVMess(buffer, vmessUuid) {
-  if (buffer.length < 42) return false;
-  try {
-    const uuidBytes = toBuffer(vmessUuid);
-    const auth_id = buffer.subarray(0, 16);
-    const len_encrypted = buffer.subarray(16, 34);
-    const nonce = buffer.subarray(34, 42);
-    const key = md5(uuidBytes, str2arr("89b64978-6244-4bf3-bf64-67ade4ce5c8f"));
-    const header_length_key = kdf(key, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_LENGTH_AEAD_KEY, auth_id, nonce]).subarray(0, 16);
-    const header_length_nonce = kdf(key, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_LENGTH_AEAD_IV, auth_id, nonce]).subarray(0, 12);
-    const decryptedLen = await aesGcmDecrypt(header_length_key, header_length_nonce, len_encrypted, auth_id);
-    const header_length = (decryptedLen[0] << 8) | decryptedLen[1];
-    return header_length > 0 && header_length < 4096;
-  } catch (e) {
-    return false;
+  // 2. Cek VLESS (Byte 0 = 0x00, Byte 1..16 = UUID v4)
+  if (buffer.byteLength >= 24 && buffer[0] === 0x00) {
+    const uuidHex = Array.from(buffer.slice(1, 17))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    if (DETECTION_PATTERNS.UUID_V4_REGEX.test(uuidHex)) return PROTOCOLS_MAP.P1;
   }
-}
 
-async function parseP4Header(buffer, vmessUuid) {
-  const uuidBytes = toBuffer(vmessUuid);
-  if (buffer.length < 16) throw new Error("Data too short for VMess AuthID");
-  const auth_id = buffer.subarray(0, 16);
-  let remaining = buffer.subarray(16);
-  if (remaining.length < 18) throw new Error("Data too short for VMess LenEnc");
-  const len_encrypted = remaining.subarray(0, 18);
-  remaining = remaining.subarray(18);
-  if (remaining.length < 8) throw new Error("Data too short for VMess Nonce");
-  const nonce = remaining.subarray(0, 8);
-  remaining = remaining.subarray(8);
-  const key = md5(uuidBytes, str2arr("d342d11e-d424-4583-b36e-524ab1f0afa4"));
-  const mainKey = key;
-  const header_length_key = kdf(key, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_LENGTH_AEAD_KEY, auth_id, nonce]).subarray(0, 16);
-  const header_length_nonce = kdf(key, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_LENGTH_AEAD_IV, auth_id, nonce]).subarray(0, 12);
-  const decryptedLen = await aesGcmDecrypt(header_length_key, header_length_nonce, len_encrypted, auth_id);
-  const header_length = (decryptedLen[0] << 8) | decryptedLen[1];
-  if (remaining.length < header_length + 16) throw new Error("Data too short for VMess Cmd");
-  const cmd_encrypted = remaining.subarray(0, header_length + 16);
-  const rawClientData = remaining.subarray(header_length + 16);
-  const payload_key = kdf(mainKey, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_AEAD_KEY, auth_id, nonce]).subarray(0, 16);
-  const payload_nonce = kdf(mainKey, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_AEAD_IV, auth_id, nonce]).subarray(0, 12);
-  const cmdBuf = await aesGcmDecrypt(payload_key, payload_nonce, cmd_encrypted, auth_id);
-  if (cmdBuf[0] !== 1) throw new Error("Invalid VMess version");
-  const iv = cmdBuf.subarray(1, 17);
-  const keyResp = cmdBuf.subarray(17, 33);
-  const responseAuth = cmdBuf[33];
-  const portRemote = (cmdBuf[38] << 8) | cmdBuf[39];
-  const addrType = cmdBuf[40];
-  let addressRemote = "";
-  if (addrType === 1) {
-    addressRemote = cmdBuf[41] + "." + cmdBuf[42] + "." + cmdBuf[43] + "." + cmdBuf[44];
-  } else if (addrType === 2) {
-    const len = cmdBuf[41];
-    addressRemote = arr2str(cmdBuf.subarray(42, 42 + len));
-  } else if (addrType === 3) {
-    const parts = [];
-    for (let i = 0; i < 8; i++) parts.push(((cmdBuf[41 + i * 2] << 8) | cmdBuf[41 + i * 2 + 1]).toString(16));
-    addressRemote = parts.join(":");
+  // 3. Cek VMess (16 byte authID + min 32 byte header)
+  if (buffer.byteLength >= 48) {
+    try {
+      const parsed = await parseP4Header(buffer, vmessUuid);
+      if (!parsed.hasError) return PROTOCOLS_MAP.P4;
+    } catch (e) {}
   }
-  const respKeyBase = sha256(keyResp).subarray(0, 16);
-  const respIvBase = sha256(iv).subarray(0, 16);
-  const length_key = kdf(respKeyBase, [KDFSALT_CONST_AEAD_RESP_HEADER_LEN_KEY]).subarray(0, 16);
-  const length_iv = kdf(respIvBase, [KDFSALT_CONST_AEAD_RESP_HEADER_LEN_IV]).subarray(0, 12);
-  const encryptedLength = await aesGcmEncrypt(length_key, length_iv, new Uint8Array([0, 4]));
-  const payload_key_resp = kdf(respKeyBase, [KDFSALT_CONST_AEAD_RESP_HEADER_KEY]).subarray(0, 16);
-  const payload_iv_resp = kdf(respIvBase, [KDFSALT_CONST_AEAD_RESP_HEADER_IV]).subarray(0, 12);
-  const encryptedHeaderPayload = await aesGcmEncrypt(
-    payload_key_resp,
-    payload_iv_resp,
-    new Uint8Array([responseAuth, 0, 0, 0])
-  );
-  return {
-    hasError: false,
-    addressRemote,
-    portRemote,
-    rawClientData,
-    version: concat(encryptedLength, encryptedHeaderPayload),
-    isUDP: portRemote === DNS_PORT,
-  };
-}
 
-function parseP3Header(buffer) {
-  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  const addressType = view.getUint8(0);
-  let addressLength = 0, addressValueIndex = 1, addressValue = "";
-  switch (addressType) {
-    case ADDRESS_TYPES.IPV4:
-      addressLength = 4;
-      addressValue = new Uint8Array(buffer.slice(addressValueIndex, addressValueIndex + addressLength)).join(".");
-      break;
-    case ADDRESS_TYPES.DOMAIN_ALT:
-      addressLength = buffer[addressValueIndex];
-      addressValueIndex += 1;
-      addressValue = arr2str(buffer.slice(addressValueIndex, addressValueIndex + addressLength));
-      break;
-    case ADDRESS_TYPES.IPV6:
-      addressLength = 16;
-      const dv = new DataView(buffer.slice(addressValueIndex, addressValueIndex + addressLength).buffer);
-      const ipv6 = new Array();
-      for (let i = 0; i < 8; i++) ipv6.push(dv.getUint16(i * 2).toString(16));
-      addressValue = ipv6.join(":");
-      break;
-    default:
-      return { hasError: true, message: "Invalid addressType for P3: " + addressType };
+  // 4. Cek Shadowsocks (ATYP valid: 1=IPv4, 2=Domain, 3=IPv6)
+  if (buffer.byteLength >= 7 && [1, 2, 3].includes(buffer[0])) {
+    return PROTOCOLS_MAP.P3;
   }
-  if (!addressValue) return { hasError: true, message: "Destination address empty" };
-  const portIndex = addressValueIndex + addressLength;
-  const portBuffer = buffer.slice(portIndex, portIndex + 2);
-  const portRemote = new DataView(portBuffer.buffer, portBuffer.byteOffset, 2).getUint16(0);
-  return {
-    hasError: false,
-    addressRemote: addressValue,
-    addressType,
-    portRemote,
-    rawDataIndex: portIndex + 2,
-    rawClientData: buffer.slice(portIndex + 2),
-    version: null,
-    isUDP: portRemote == DNS_PORT,
-  };
-}
 
-function parseP2Header(buffer) {
-  const version = buffer[0];
-  let isUDP = false;
-  const optLength = buffer[17];
-  const cmd = buffer[18 + optLength];
-  if (cmd === COMMAND_TYPES.TCP) {}
-  else if (cmd === COMMAND_TYPES.UDP) isUDP = true;
-  else return { hasError: true, message: "Command " + cmd + " not supported for P2" };
-  const portIndex = 18 + optLength + 1;
-  const portBuffer = buffer.slice(portIndex, portIndex + 2);
-  const portRemote = new DataView(portBuffer.buffer, portBuffer.byteOffset, 2).getUint16(0);
-  let addressIndex = portIndex + 2;
-  const addressType = buffer[addressIndex];
-  let addressLength = 0, addressValueIndex = addressIndex + 1, addressValue = "";
-  switch (addressType) {
-    case ADDRESS_TYPES.IPV4:
-      addressLength = 4;
-      addressValue = new Uint8Array(buffer.slice(addressValueIndex, addressValueIndex + addressLength)).join(".");
-      break;
-    case ADDRESS_TYPES.DOMAIN:
-      addressLength = buffer[addressValueIndex];
-      addressValueIndex += 1;
-      addressValue = arr2str(buffer.slice(addressValueIndex, addressValueIndex + addressLength));
-      break;
-    case ADDRESS_TYPES.IPV6:
-      addressLength = 16;
-      const dv = new DataView(buffer.slice(addressValueIndex, addressValueIndex + addressLength).buffer);
-      const ipv6 = new Array();
-      for (let i = 0; i < 8; i++) ipv6.push(dv.getUint16(i * 2).toString(16));
-      addressValue = ipv6.join(":");
-      break;
-    default:
-      return { hasError: true, message: "Invalid addressType: " + addressType };
-  }
-  if (!addressValue) return { hasError: true, message: "addressValue is empty" };
-  return {
-    hasError: false,
-    addressRemote: addressValue,
-    addressType,
-    portRemote,
-    rawDataIndex: addressValueIndex + addressLength,
-    rawClientData: buffer.slice(addressValueIndex + addressLength),
-    version: new Uint8Array([version, 0]),
-    isUDP,
-  };
+  return "unknown";
 }
-
 
 function parseP1Header(buffer) {
   const version = new Uint8Array(buffer.slice(0, 1));
@@ -820,7 +666,6 @@ function parseP1Header(buffer) {
 
   let addressIndex = portIndex + 2;
   const addressType = new Uint8Array(buffer.slice(addressIndex, addressIndex + 1))[0];
-
   let addressLength = 0;
   let addressValueIndex = addressIndex + 1;
   let addressValue = "";
@@ -832,7 +677,7 @@ function parseP1Header(buffer) {
       break;
     case ADDRESS_TYPES.DOMAIN:
       addressLength = new Uint8Array(buffer.slice(addressValueIndex, addressValueIndex + 1))[0];
-      addressValueIndex += 1; // <-- BARIS INI YANG HILANG SEBELUMNYA
+      addressValueIndex += 1;
       addressValue = new TextDecoder().decode(buffer.slice(addressValueIndex, addressValueIndex + addressLength));
       break;
     case ADDRESS_TYPES.IPV6:
@@ -846,9 +691,7 @@ function parseP1Header(buffer) {
       return { hasError: true, message: "invalid addressType: " + addressType };
   }
 
-  if (!addressValue) {
-    return { hasError: true, message: "addressValue is empty" };
-  }
+  if (!addressValue) return { hasError: true, message: "addressValue is empty" };
 
   return {
     hasError: false,
@@ -858,6 +701,192 @@ function parseP1Header(buffer) {
     rawDataIndex: addressValueIndex + addressLength,
     rawClientData: buffer.slice(addressValueIndex + addressLength),
     version: new Uint8Array([version[0], 0]),
+    isUDP,
+  };
+}
+
+function parseP2Header(buffer) {
+  const socks5DataBuffer = buffer.slice(58);
+  if (socks5DataBuffer.byteLength < 6) return { hasError: true, message: "invalid SOCKS5 request data" };
+
+  let isUDP = false;
+  const view = new DataView(socks5DataBuffer.buffer, socks5DataBuffer.byteOffset, socks5DataBuffer.byteLength);
+  const cmd = view.getUint8(0);
+  if (cmd === 3) isUDP = true;
+  else if (cmd !== 1) throw new Error("Unsupported command type: " + cmd);
+
+  const addressType = view.getUint8(1);
+  let addressLength = 0;
+  let addressValueIndex = 2;
+  let addressValue = "";
+
+  switch (addressType) {
+    case ADDRESS_TYPES.IPV4:
+      addressLength = 4;
+      addressValue = new Uint8Array(socks5DataBuffer.slice(addressValueIndex, addressValueIndex + addressLength)).join(".");
+      break;
+    case ADDRESS_TYPES.DOMAIN:
+      addressLength = new Uint8Array(socks5DataBuffer.slice(addressValueIndex, addressValueIndex + 1))[0];
+      addressValueIndex += 1;
+      addressValue = new TextDecoder().decode(socks5DataBuffer.slice(addressValueIndex, addressValueIndex + addressLength));
+      break;
+    case ADDRESS_TYPES.IPV6:
+      addressLength = 16;
+      const ipv6 = [];
+      for (let i = 0; i < 8; i++) ipv6.push(view.getUint16(addressValueIndex + i * 2).toString(16));
+      addressValue = ipv6.join(":");
+      break;
+    default:
+      return { hasError: true, message: "invalid addressType is " + addressType };
+  }
+
+  if (!addressValue) return { hasError: true, message: "address is empty" };
+  const portIndex = addressValueIndex + addressLength;
+  const portRemote = view.getUint16(portIndex);
+
+  return {
+    hasError: false,
+    addressRemote: addressValue,
+    addressType,
+    portRemote,
+    rawDataIndex: portIndex + 4,
+    rawClientData: socks5DataBuffer.slice(portIndex + 4),
+    version: null,
+    isUDP,
+  };
+}
+
+function parseP3Header(buffer) {
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  const addressType = view.getUint8(0);
+  let addressLength = 0;
+  let addressValueIndex = 1;
+  let addressValue = "";
+
+  switch (addressType) {
+    case ADDRESS_TYPES.IPV4:
+      addressLength = 4;
+      addressValue = new Uint8Array(buffer.slice(addressValueIndex, addressValueIndex + addressLength)).join(".");
+      break;
+    case ADDRESS_TYPES.DOMAIN:
+      addressLength = new Uint8Array(buffer.slice(addressValueIndex, addressValueIndex + 1))[0];
+      addressValueIndex += 1;
+      addressValue = new TextDecoder().decode(buffer.slice(addressValueIndex, addressValueIndex + addressLength));
+      break;
+    case ADDRESS_TYPES.IPV6:
+      addressLength = 16;
+      const ipv6 = [];
+      for (let i = 0; i < 8; i++) ipv6.push(view.getUint16(addressValueIndex + i * 2).toString(16));
+      addressValue = ipv6.join(":");
+      break;
+    default:
+      return { hasError: true, message: "Invalid addressType for SS: " + addressType };
+  }
+
+  if (!addressValue) return { hasError: true, message: "Destination address empty" };
+  const portIndex = addressValueIndex + addressLength;
+  const portRemote = view.getUint16(portIndex);
+
+  return {
+    hasError: false,
+    addressRemote: addressValue,
+    addressType,
+    portRemote,
+    rawDataIndex: portIndex + 2,
+    rawClientData: buffer.slice(portIndex + 2),
+    version: null,
+    isUDP: false,
+  };
+}
+
+
+async function parseP4Header(buffer, userID) {
+  if (buffer.byteLength < 48) return { hasError: true, message: "VMess buffer too short" };
+
+  const uuidBytes = toBuffer(userID);
+  const cmdKey = md5(uuidBytes, str2arr("c48619fe-8f02-49e0-b9e9-edf763e17e21"));
+
+  const authID = buffer.slice(0, 16);
+  const encLen = buffer.slice(16, 34);
+  const nonce = buffer.slice(34, 42);
+
+  const lenKey = kdf(cmdKey, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_LENGTH_AEAD_KEY, authID, nonce]).slice(0, 16);
+  const lenIV = kdf(cmdKey, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_LENGTH_AEAD_IV, authID, nonce]).slice(0, 12);
+
+  let decryptedLenBytes;
+  try {
+    decryptedLenBytes = await aesGcmDecrypt(lenKey, lenIV, encLen, authID);
+  } catch (e) {
+    return { hasError: true, message: "VMess header length decrypt failed" };
+  }
+
+  const headerLen = new DataView(decryptedLenBytes.buffer).getUint16(0);
+  if (buffer.byteLength < 42 + headerLen + 16) {
+    return { hasError: true, message: "VMess incomplete header" };
+  }
+
+  const encHeader = buffer.slice(42, 42 + headerLen + 16);
+  const headerKey = kdf(cmdKey, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_AEAD_KEY, authID, nonce]).slice(0, 16);
+  const headerIV = kdf(cmdKey, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_AEAD_IV, authID, nonce]).slice(0, 12);
+
+  let headerBytes;
+  try {
+    headerBytes = await aesGcmDecrypt(headerKey, headerIV, encHeader, authID);
+  } catch (e) {
+    return { hasError: true, message: "VMess header decrypt failed" };
+  }
+
+  const view = new DataView(headerBytes.buffer, headerBytes.byteOffset, headerBytes.byteLength);
+  const version = view.getUint8(0);
+  if (version !== 1) return { hasError: true, message: "Invalid VMess version" };
+
+  const respBodyIV = headerBytes.slice(1, 17);
+  const respBodyKey = headerBytes.slice(17, 33);
+  const respV = view.getUint8(33);
+  const cmd = view.getUint8(37);
+  const isUDP = cmd === 2;
+  if (cmd !== 1 && cmd !== 2) return { hasError: true, message: "Unsupported VMess cmd: " + cmd };
+
+  const portRemote = view.getUint16(38);
+  const addressType = view.getUint8(40);
+  let addressValueIndex = 41;
+  let addressLength = 0;
+  let addressValue = "";
+
+  if (addressType === 1) {
+    addressLength = 4;
+    addressValue = Array.from(headerBytes.slice(addressValueIndex, addressValueIndex + 4)).join(".");
+  } else if (addressType === 2) {
+    addressLength = view.getUint8(addressValueIndex);
+    addressValueIndex += 1;
+    addressValue = arr2str(headerBytes.slice(addressValueIndex, addressValueIndex + addressLength));
+  } else if (addressType === 3) {
+    addressLength = 16;
+    const ipv6 = [];
+    for (let i = 0; i < 8; i++) ipv6.push(view.getUint16(addressValueIndex + i * 2).toString(16));
+    addressValue = ipv6.join(":");
+  } else {
+    return { hasError: true, message: "Invalid VMess addressType: " + addressType };
+  }
+
+  const respLenKey = kdf(sha256(respBodyKey).slice(0, 16), [KDFSALT_CONST_AEAD_RESP_HEADER_LEN_KEY]).slice(0, 16);
+  const respLenIV = kdf(sha256(respBodyIV).slice(0, 16), [KDFSALT_CONST_AEAD_RESP_HEADER_LEN_IV]).slice(0, 12);
+  const respLenEnc = await aesGcmEncrypt(respLenKey, respLenIV, new Uint8Array([0, 4]));
+
+  const respHeaderKey = kdf(sha256(respBodyKey).slice(0, 16), [KDFSALT_CONST_AEAD_RESP_HEADER_KEY]).slice(0, 16);
+  const respHeaderIV = kdf(sha256(respBodyIV).slice(0, 16), [KDFSALT_CONST_AEAD_RESP_HEADER_IV]).slice(0, 12);
+  const respHeaderEnc = await aesGcmEncrypt(respHeaderKey, respHeaderIV, new Uint8Array([respV, 0, 0, 0]));
+
+  const rawDataIndex = 42 + headerLen + 16;
+
+  return {
+    hasError: false,
+    addressRemote: addressValue,
+    addressType,
+    portRemote,
+    rawDataIndex,
+    rawClientData: buffer.slice(rawDataIndex),
+    version: concat(respLenEnc, respHeaderEnc),
     isUDP,
   };
 }
