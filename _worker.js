@@ -5,7 +5,7 @@ import { connect } from "cloudflare:sockets";
 // ============================================================
 const DEFAULT_ROOT_DOMAIN = "workers.dev";
 const DEFAULT_SERVICE_NAME = "v2";
-const CONFIG_VMESS_UUID = "3b01a777-55e7-49f6-8637-d94ee69607c6"; // UUID wajib sama untuk VMess
+const CONFIG_VMESS_UUID = "07f73505-a0c1-59a8-a2cf-849ebbeb5c96"; // UUID wajib sama untuk VMess
 
 const PROXY_BANK_URL = "https://githubusercontent.com";
 const KV_PROXY_URL = "https://githubusercontent.com";
