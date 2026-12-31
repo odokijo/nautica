@@ -1,325 +1,162 @@
 import { connect } from "cloudflare:sockets";
 
-// Variables
-let serviceName = "";
-let APP_DOMAIN = "";
+// ============================================================
+// DEFAULTS
+// ============================================================
+const DEFAULT_ROOT_DOMAIN = "lifetime.workers.dev";
+const DEFAULT_SERVICE_NAME = "v2";
 
-let prxIP = "";
-let cachedPrxList = [];
+let rootDomain = DEFAULT_ROOT_DOMAIN;
+let serviceName = DEFAULT_SERVICE_NAME;
+let APP_DOMAIN = `${serviceName}.${rootDomain}`;
 
-// IN-MEMORY CACHE STORAGE (Menyimpan hasil proxy terbaik di memori)
-let memoryProxyCache = {
-  data: [],
-  lastUpdated: 0,
-  ttl: 10 * 60 * 1000 // Cache berlaku selama 10 menit
-};
+let PORTS = [443, 80];
+let PROTOCOLS = [reverse("najort"), reverse("sselv"), reverse("ss")];
 
-// Constant & Default Values
-const horse = "dHJvamFu";
-const flash = "dm1lc3M=";
-const neko = "dmxlc3M=";
-const v2 = "djJyYXk=";
+let proxyIP = "https://raw.githubusercontent.com/papapapapdelesia/Emilia/refs/heads/main/Data/Country-ALIVE.txt";
+let cachedProxyList = [];
+let isApiReady = true;
 
-const PORTS = [443, 80];
-const PROTOCOLS = [atob(horse), atob(flash), atob(neko), "ss"];
-const SUB_PAGE_URL = "https://foolvpn.web.id/nautica";
+const apiKey = "zK8XiUMhjjAFF3-Açuuuu1XGuuuuKTt_e5K0t-";
+const apiEmail = "lifetim@oo.com";
+const accountID = "eda344040257e304oooooo357234c";
+const zoneID = "a1cacc7172f9annnnnnmmme7829a2";
 
-// Default Configs Sesuai Foto & Optimal (Default DoH Cloudflare)
-const DEFAULT_CONFIG = {
-  DNS_TYPE: "DOH",
-  DOH_URL: "https://cloudflare-dns.com/dns-query",
-  DNS_SERVER_ADDRESS: "1.1.1.1",
-  DNS_SERVER_PORT: "53",
-  UDP_MODE: "RELAY",
-  UDP_RELAY_HOST: "udp-relay.hobihaus.space",
-  UDP_RELAY_PORT: "7300",
-  KV_PRX_URL: "https://raw.githubusercontent.com/Ddfathu/nauticamod/refs/heads/main/proxy.json",
-  PRX_BANK_URL: "https://raw.githubusercontent.com/Ddfathu/nauticamod/refs/heads/main/proxy.txt",
-  REVERSE_PRX_TARGET: "",
-  RAW_KV_JSON_DATA: "",
-  RAW_KV_TXT_DATA: "",
-  TCP_OPTIMIZE_MODE: "OFF", // Default MATI
-  ZERO_COPY_MODE: "ON",
-  EARLY_FLUSH_MODE: "ON",
-  STREAM_BUFFER_MODE: "HIGH_THROUGHPUT", // Default HIGH_THROUGHPUT
-  DNS_HISTORY: [
-    { type: "DOH", label: "Cloudflare DoH", dohUrl: "https://cloudflare-dns.com/dns-query", isDefault: true },
-    { type: "DOH", label: "Google DoH", dohUrl: "https://dns.google/dns-query", isDefault: true },
-    { type: "DOH", label: "NextDNS DoH", dohUrl: "https://dns.nextdns.io/dns-query", isDefault: true },
-    { type: "UDP", label: "Google DNS (8.8.8.8:53)", addr: "8.8.8.8", port: "53", isDefault: true },
-    { type: "UDP", label: "Cloudflare DNS (1.1.1.1:53)", addr: "1.1.1.1", port: "53", isDefault: true }
-  ],
-  RELAY_HISTORY: [
-    { label: "Hobihaus Relay (udp-relay.hobihaus.space:7300)", host: "udp-relay.hobihaus.space", port: "7300", isDefault: true },
-    { label: "Railway Proxy (altaria.proxy.rlwy.net:57280)", host: "altaria.proxy.rlwy.net", port: "57280", isDefault: true }
-  ],
-  PRX_BANK_HISTORY: [
-    { label: "Default Proxy Bank TXT", url: "https://raw.githubusercontent.com/Ddfathu/nauticamod/refs/heads/main/proxy.txt", isDefault: true }
-  ],
-  KV_PRX_HISTORY: [
-    { label: "Default Proxy JSON URL", url: "https://raw.githubusercontent.com/Ddfathu/nauticamod/refs/heads/main/proxy.json", isDefault: true }
-  ],
-  CUSTOM_PRX_LIST: []
-};
-
-const CONVERTER_URL = "https://api.foolvpn.web.id/convert";
+const KV_PROXY_URL = "https://r2.code-hub.workers.dev/raw/t93bckle47mu6f16qd";
+const PROXY_BANK_URL = "https://raw.githubusercontent.com/papapapapdelesia/Emilia/refs/heads/main/Data/Country-ALIVE.txt";
+const DNS_SERVER_ADDRESS = "8.8.8.8";
+const DNS_SERVER_PORT = 53;
+const PROXY_HEALTH_CHECK_API = "https://cprx-ku6.vercel.app/api/check";
+const CONVERTER_URL = "https://api.foolvpn.me/convert";
+const DONATE_LINK = "https://r9.paidweh1.workers.dev/public/1776930765841_ec1ed32c-db99-4023-aede-176bf5f2b1c0.jpeg";
+const BAD_WORDS_LIST =
+  "https://gist.githubusercontent.com/adierebel/a69396d79b787b84d89b45002cb37cd6/raw/6df5f8728b18699496ad588b3953931078ab9cf1/kata-kasar.txt";
+const PROXY_PER_PAGE = 20;
 const WS_READY_STATE_OPEN = 1;
 const WS_READY_STATE_CLOSING = 2;
 const CORS_HEADER_OPTIONS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET,HEAD,POST,OPTIONS",
+  "Access-Control-Allow-Headers": "*",
   "Access-Control-Max-Age": "86400",
 };
 
-// Encrypted Stream Constants
-const SALT_A1 = atob("Vk1lc3MgSGVhZGVyIEFFQUQgS2V5X0xlbmd0aA==");
-const SALT_A2 = atob("Vk1lc3MgSGVhZGVyIEFFQUQgTm9uY2VfTGVuZ3Ro");
-const SALT_A3 = atob("Vk1lc3MgSGVhZGVyIEFFQUQgS2V5");
-const SALT_A4 = atob("Vk1lc3MgSGVhZGVyIEFFQUQgTm9uY2U=");
-const SALT_B1 = atob("QUVBRCBSZXNwIEhlYWRlciBMZW4gSVY=");
-const SALT_B2 = atob("QUVBRCBSZXNwIEhlYWRlciBMZW4gSVY=");
-const SALT_B3 = atob("QUVBRCBSZXNwIEhlYWRlciBLZXk=");
-const SALT_B4 = atob("QUVBRCBSZXNwIEhlYWRlciBJVg==");
+// ============================================================
+// HOST RESOLVER
+// ============================================================
+function resolveHost(hostHeader, env) {
+  const host = (hostHeader || "").split(":")[0].toLowerCase();
 
-// HELPER PARSER PROXY: IP:PORT atau IP:PORT@USER:PASS
-function parseProxy(proxyStr) {
-  if (!proxyStr) return null;
-  const atSplit = proxyStr.split("@");
-  const hostPort = atSplit[0];
-  const auth = atSplit[1] || null;
-
-  let [host, port] = hostPort.split(":");
-  port = parseInt(port, 10) || 443;
-
-  let user = null;
-  let pass = null;
-  if (auth && auth.includes(":")) {
-    const authParts = auth.split(":");
-    user = authParts[0];
-    pass = authParts.slice(1).join(":");
+  if (env?.SERVICE_NAME && env?.ROOT_DOMAIN) {
+    return { serviceName: env.SERVICE_NAME, rootDomain: env.ROOT_DOMAIN, source: "env" };
   }
 
-  return { host, port, user, pass };
-}
-
-async function getConfig(env) {
-  let kvConfig = {};
-  if (env && env.CONFIG_KV) {
+  if (env?.CUSTOM_DOMAINS) {
     try {
-      const stored = await env.CONFIG_KV.get("APP_CONFIG", { type: "json" });
-      if (stored) kvConfig = stored;
-    } catch (e) {
-      console.error("Gagal membaca KV:", e);
-    }
-  }
-
-  return {
-    DNS_TYPE: kvConfig.DNS_TYPE || (env && env.DNS_TYPE) || DEFAULT_CONFIG.DNS_TYPE,
-    DOH_URL: kvConfig.DOH_URL || (env && env.DOH_URL) || DEFAULT_CONFIG.DOH_URL,
-    DNS_SERVER_ADDRESS: kvConfig.DNS_SERVER_ADDRESS || (env && env.DNS_SERVER_ADDRESS) || DEFAULT_CONFIG.DNS_SERVER_ADDRESS,
-    DNS_SERVER_PORT: parseInt(kvConfig.DNS_SERVER_PORT || (env && env.DNS_SERVER_PORT) || DEFAULT_CONFIG.DNS_SERVER_PORT),
-    UDP_MODE: kvConfig.UDP_MODE || (env && env.UDP_MODE) || DEFAULT_CONFIG.UDP_MODE,
-    UDP_RELAY_HOST: kvConfig.UDP_RELAY_HOST || (env && env.UDP_RELAY_HOST) || DEFAULT_CONFIG.UDP_RELAY_HOST,
-    UDP_RELAY_PORT: parseInt(kvConfig.UDP_RELAY_PORT || (env && env.UDP_RELAY_PORT) || DEFAULT_CONFIG.UDP_RELAY_PORT),
-    KV_PRX_URL: kvConfig.KV_PRX_URL || (env && env.KV_PRX_URL) || DEFAULT_CONFIG.KV_PRX_URL,
-    PRX_BANK_URL: kvConfig.PRX_BANK_URL || (env && env.PRX_BANK_URL) || DEFAULT_CONFIG.PRX_BANK_URL,
-    REVERSE_PRX_TARGET: kvConfig.REVERSE_PRX_TARGET || DEFAULT_CONFIG.REVERSE_PRX_TARGET,
-    RAW_KV_JSON_DATA: kvConfig.RAW_KV_JSON_DATA || DEFAULT_CONFIG.RAW_KV_JSON_DATA,
-    RAW_KV_TXT_DATA: kvConfig.RAW_KV_TXT_DATA || DEFAULT_CONFIG.RAW_KV_TXT_DATA,
-    TCP_OPTIMIZE_MODE: kvConfig.TCP_OPTIMIZE_MODE !== undefined ? kvConfig.TCP_OPTIMIZE_MODE : DEFAULT_CONFIG.TCP_OPTIMIZE_MODE,
-    ZERO_COPY_MODE: kvConfig.ZERO_COPY_MODE !== undefined ? kvConfig.ZERO_COPY_MODE : DEFAULT_CONFIG.ZERO_COPY_MODE,
-    EARLY_FLUSH_MODE: kvConfig.EARLY_FLUSH_MODE !== undefined ? kvConfig.EARLY_FLUSH_MODE : DEFAULT_CONFIG.EARLY_FLUSH_MODE,
-    STREAM_BUFFER_MODE: kvConfig.STREAM_BUFFER_MODE !== undefined ? kvConfig.STREAM_BUFFER_MODE : DEFAULT_CONFIG.STREAM_BUFFER_MODE,
-    DNS_HISTORY: kvConfig.DNS_HISTORY || DEFAULT_CONFIG.DNS_HISTORY,
-    RELAY_HISTORY: kvConfig.RELAY_HISTORY || DEFAULT_CONFIG.RELAY_HISTORY,
-    PRX_BANK_HISTORY: kvConfig.PRX_BANK_HISTORY || DEFAULT_CONFIG.PRX_BANK_HISTORY,
-    KV_PRX_HISTORY: kvConfig.KV_PRX_HISTORY || DEFAULT_CONFIG.KV_PRX_HISTORY,
-    CUSTOM_PRX_LIST: kvConfig.CUSTOM_PRX_LIST || DEFAULT_CONFIG.CUSTOM_PRX_LIST
-  };
-}
-
-async function getKVPrxList(config) {
-  if (config.RAW_KV_JSON_DATA && config.RAW_KV_JSON_DATA.trim() !== "") {
-    try {
-      return JSON.parse(config.RAW_KV_JSON_DATA);
-    } catch (e) {
-      console.error("Gagal parsing RAW_KV_JSON_DATA dari KV:", e);
-    }
-  }
-  if (!config.KV_PRX_URL) throw new Error("No URL Provided!");
-  const kvPrx = await fetch(config.KV_PRX_URL);
-  return kvPrx.status == 200 ? await kvPrx.json() : {};
-}
-
-async function getPrxList(config) {
-  let kvParsedList = [];
-  let urlParsedList = [];
-
-  if (config.RAW_KV_TXT_DATA && config.RAW_KV_TXT_DATA.trim() !== "") {
-    const lines = config.RAW_KV_TXT_DATA.split("\n").filter(Boolean);
-    kvParsedList = lines.map((entry) => {
-      const [prxIP, prxPort, country, org] = entry.split(",");
-      return {
-        prxIP: prxIP ? prxIP.trim() : "Unknown",
-        prxPort: prxPort ? prxPort.trim() : "Unknown",
-        country: country ? country.trim().toUpperCase() : "Unknown",
-        org: org ? org.trim() : "Unknown Org",
-      };
-    }).filter(Boolean);
-  }
-
-  if (config.PRX_BANK_URL) {
-    try {
-      const prxBank = await fetch(config.PRX_BANK_URL);
-      if (prxBank.status == 200) {
-        const text = (await prxBank.text()) || "";
-        const prxString = text.split("\n").filter(Boolean);
-        urlParsedList = prxString.map((entry) => {
-          const [prxIP, prxPort, country, org] = entry.split(",");
-          return {
-            prxIP: prxIP ? prxIP.trim() : "Unknown",
-            prxPort: prxPort ? prxPort.trim() : "Unknown",
-            country: country ? country.trim().toUpperCase() : "Unknown",
-            org: org ? org.trim() : "Unknown Org",
-          };
-        }).filter(Boolean);
+      const map = JSON.parse(env.CUSTOM_DOMAINS);
+      if (map[host] && map[host].service && map[host].root) {
+        return { serviceName: map[host].service, rootDomain: map[host].root, source: "custom-map" };
       }
     } catch (e) {
-      console.error("Gagal mengambil Proxy Bank TXT dari URL:", e);
+      console.error("CUSTOM_DOMAINS parse failed:", e.message);
     }
   }
 
-  let customList = config.CUSTOM_PRX_LIST || [];
+  if (host.endsWith(".workers.dev")) {
+    const before = host.slice(0, -".workers.dev".length);
+    const parts = before.split(".");
+    if (parts.length >= 2) {
+      return { serviceName: parts[0], rootDomain: parts.slice(1).join(".") + ".workers.dev", source: "workers.dev" };
+    }
+    return { serviceName: parts[0] || DEFAULT_SERVICE_NAME, rootDomain: "workers.dev", source: "workers.dev-single" };
+  }
 
-  const existingIdentifiers = new Set([
-    ...kvParsedList.map(p => `${p.prxIP}:${p.prxPort}`),
-    ...customList.map(p => `${p.prxIP}:${p.prxPort}`)
-  ]);
+  const parts = host.split(".");
+  if (parts.length >= 3) {
+    return { serviceName: parts[0], rootDomain: parts.slice(1).join("."), source: "generic-sub" };
+  }
+  if (parts.length === 2) {
+    return { serviceName: parts[0], rootDomain: parts[1], source: "generic-apex" };
+  }
 
-  const filteredUrlList = urlParsedList.filter(p => !existingIdentifiers.has(`${p.prxIP}:${p.prxPort}`));
-
-  cachedPrxList = [...customList, ...kvParsedList, ...filteredUrlList];
-  return cachedPrxList;
+  return { serviceName: DEFAULT_SERVICE_NAME, rootDomain: DEFAULT_ROOT_DOMAIN, source: "fallback" };
 }
 
-async function checkProxyInternal(host, port, timeoutMs = 800) {
-  const startTime = Date.now();
+function applyHost(hostHeader, env) {
+  const r = resolveHost(hostHeader, env);
+  serviceName = r.serviceName;
+  rootDomain = r.rootDomain;
+  APP_DOMAIN = `${serviceName}.${rootDomain}`;
+  console.log(`[HOST] ${hostHeader} → svc=${serviceName} root=${rootDomain} src=${r.source}`);
+  return r;
+}
+
+// ============================================================
+// RESOLVE ACTUAL HOST FOR ACCOUNT GENERATION
+// ============================================================
+// FIX #1: Selalu pakai Host header asli supaya akun ikut domain custom
+function getActualHost(request) {
+  const host = request.headers.get("Host");
+  if (host) return host.split(":")[0].toLowerCase();
+  return APP_DOMAIN;
+}
+
+function rebuildConstants() {
+  PORTS = [443, 80];
+  PROTOCOLS = [reverse("najort"), reverse("sselv"), reverse("ss")];
+}
+
+// ============================================================
+// PROXY LIST
+// ============================================================
+async function getKVProxyList(kvProxyUrl = KV_PROXY_URL) {
+  if (!kvProxyUrl) throw new Error("No KV Proxy URL Provided!");
   try {
-    const socket = connect({ hostname: host, port: parseInt(port) || 443 });
-    await Promise.race([
-      socket.opened,
-      new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout")), timeoutMs))
-    ]);
-    const latency = Date.now() - startTime;
-    try { socket.close(); } catch (e) {}
-    return { status: "active", latency: latency };
-  } catch (err) {
-    return { status: "dead", latency: 99999 };
+    const kvProxy = await fetch(kvProxyUrl, { cf: { cacheTtl: 300, cacheEverything: true } });
+    if (kvProxy.status === 200) return await kvProxy.json();
+  } catch (e) {
+    console.error("getKVProxyList failed:", e.message);
   }
+  return {};
 }
 
-async function getBestInMemoryProxy(config) {
-  const now = Date.now();
-  if (memoryProxyCache.data.length > 0 && (now - memoryProxyCache.lastUpdated < memoryProxyCache.ttl)) {
-    const randomCached = memoryProxyCache.data[Math.floor(Math.random() * memoryProxyCache.data.length)];
-    return `${randomCached.prxIP}:${randomCached.prxPort}`;
-  }
-
-  const list = await getPrxList(config);
-  if (list.length === 0) return "172.232.249.224:2053";
-
-  const prioritized = list.filter(p => p.country === "SG" || p.country === "ID");
-  const targetPool = prioritized.length > 0 ? prioritized : list;
-
-  const samples = targetPool.sort(() => 0.5 - Math.random()).slice(0, 6);
-  const testResults = await Promise.all(
-    samples.map(async (p) => {
-      const res = await checkProxyInternal(p.prxIP, parseInt(p.prxPort) || 443, 600);
-      return { ...p, latency: res.latency };
-    })
-  );
-
-  testResults.sort((a, b) => a.latency - b.latency);
-  const healthyOnly = testResults.filter(p => p.latency < 400);
-
-  if (healthyOnly.length > 0) {
-    memoryProxyCache.data = healthyOnly;
-    memoryProxyCache.lastUpdated = now;
-    return `${healthyOnly[0].prxIP}:${healthyOnly[0].prxPort}`;
-  }
-
-  const activeOnly = testResults.filter(p => p.latency < 99999);
-  if (activeOnly.length > 0) {
-    memoryProxyCache.data = activeOnly;
-    memoryProxyCache.lastUpdated = now;
-    return `${activeOnly[0].prxIP}:${activeOnly[0].prxPort}`;
-  }
-
-  return `${samples[0].prxIP}:${samples[0].prxPort}`;
-}
-
-async function getBestSgProxyInternal(config) {
-  const list = await getPrxList(config);
-  const sgList = list.filter(p => p.country && p.country.toUpperCase() === "SG");
-  const targetList = sgList.length > 0 ? sgList : list;
-
-  if (targetList.length === 0) return "172.232.249.224:2053";
-
-  const samples = targetList.sort(() => 0.5 - Math.random()).slice(0, 4);
-  const testResults = await Promise.all(
-    samples.map(async (p) => {
-      const res = await checkProxyInternal(p.prxIP, parseInt(p.prxPort) || 443, 800);
-      return { ipPort: `${p.prxIP}:${p.prxPort}`, latency: res.latency };
-    })
-  );
-
-  testResults.sort((a, b) => a.latency - b.latency);
-  return testResults[0].ipPort || `${samples[0].prxIP}:${samples[0].prxPort}`;
-}
-
-async function getBestKvJsonProxyInternal(kvPrx) {
-  let allProxies = [];
-  for (const key in kvPrx) {
-    if (Array.isArray(kvPrx[key])) {
-      allProxies.push(...kvPrx[key]);
+async function getProxyList(proxyBankUrl = PROXY_BANK_URL) {
+  const url = proxyBankUrl || PROXY_BANK_URL;
+  if (!url) throw new Error("No Proxy Bank URL Provided!");
+  try {
+    const proxyBank = await fetch(url, { cf: { cacheTtl: 120, cacheEverything: true } });
+    if (proxyBank.status === 200) {
+      const text = (await proxyBank.text()) || "";
+      const proxyString = text.split("\n").filter(Boolean);
+      cachedProxyList = proxyString
+        .map((entry) => {
+          const [proxyIPx, proxyPort, country, org] = entry.split(",");
+          return {
+            proxyIP: (proxyIPx || "").trim(),
+            proxyPort: (proxyPort || "").trim(),
+            country: (country || "XX").trim(),
+            org: (org || "Unknown Org").trim(),
+          };
+        })
+        .filter((p) => p.proxyIP && p.proxyPort && /^\d+$/.test(p.proxyPort));
     }
+  } catch (e) {
+    console.error("getProxyList failed:", e.message);
   }
-  if (allProxies.length === 0) return "172.232.249.224:2053";
-
-  const samples = allProxies.sort(() => 0.5 - Math.random()).slice(0, 4);
-  const testResults = await Promise.all(
-    samples.map(async (p) => {
-      const hostPort = p.split("@")[0];
-      const [ip, port] = hostPort.split(":");
-      const res = await checkProxyInternal(ip, parseInt(port) || 443, 800);
-      return { ipPort: p, latency: res.latency };
-    })
-  );
-
-  testResults.sort((a, b) => a.latency - b.latency);
-  return testResults[0].ipPort || samples[0];
+  return cachedProxyList;
 }
 
-async function reverseWeb(request, target, targetPath) {
-  if (!target || target.trim() === "") target = "example.com";
+// ============================================================
+// REVERSE PROXY
+// ============================================================
+async function reverseProxy(request, target, targetPath) {
   const targetUrl = new URL(request.url);
   const targetChunk = target.split(":");
-
   targetUrl.hostname = targetChunk[0];
   targetUrl.port = targetChunk[1]?.toString() || "443";
   targetUrl.pathname = targetPath || targetUrl.pathname;
-
-  const modifiedHeaders = new Headers(request.headers);
-  modifiedHeaders.set("Host", targetUrl.hostname);
-  modifiedHeaders.set("X-Forwarded-Host", request.headers.get("Host"));
-
-  const modifiedRequest = new Request(targetUrl, {
-    method: request.method,
-    headers: modifiedHeaders,
-    body: request.body,
-    redirect: "follow"
-  });
-
+  const modifiedRequest = new Request(targetUrl, request);
+  modifiedRequest.headers.set("X-Forwarded-Host", request.headers.get("Host"));
   const response = await fetch(modifiedRequest);
   const newResponse = new Response(response.body, response);
   for (const [key, value] of Object.entries(CORS_HEADER_OPTIONS)) {
@@ -329,1206 +166,391 @@ async function reverseWeb(request, target, targetPath) {
   return newResponse;
 }
 
+// ============================================================
+// CONFIG BUILDER
+// ============================================================
+function getAllConfig(request, hostName, proxyList, page = 0) {
+  const startIndex = PROXY_PER_PAGE * page;
+  try {
+    // FIX #2: Pastikan hostName fallback ke Host header kalau kosong
+    const actualHost = hostName || getActualHost(request);
+    const uuid = crypto.randomUUID();
+    const uri = new URL(`${reverse("najort")}://${actualHost}`);
+    uri.searchParams.set("encryption", "none");
+    uri.searchParams.set("type", "ws");
+    uri.searchParams.set("host", actualHost);
+
+    const document = new Document(request);
+    document.setTitle("Welcome to <span class='text-blue-500 font-semibold'>Kuncung Proxy </span>");
+    document.addInfo(`Total: ${proxyList.length}`);
+    document.addInfo(`Page: ${page}/${Math.floor(proxyList.length / PROXY_PER_PAGE)}`);
+
+    for (let i = startIndex; i < startIndex + PROXY_PER_PAGE; i++) {
+      const proxy = proxyList[i];
+      if (!proxy) break;
+      const { proxyIP: pIP, proxyPort, country, org } = proxy;
+      uri.searchParams.set("path", `/${pIP}-${proxyPort}`);
+
+      const proxies = [];
+      for (const port of PORTS) {
+        uri.port = port.toString();
+        uri.hash = `${i + 1} ${getFlagEmoji(country)} ${org} WS ${port == 443 ? "TLS" : "NTLS"} [${serviceName}]`;
+        for (const protocol of PROTOCOLS) {
+          if (protocol === "ss") {
+            uri.username = btoa(`none:${uuid}`);
+            uri.searchParams.set(
+              "plugin",
+              `v2ray-plugin${port == 80 ? "" : ";tls"};mux=0;mode=websocket;path=/${pIP}-${proxyPort};host=${actualHost}`
+            );
+          } else {
+            uri.username = uuid;
+            uri.searchParams.delete("plugin");
+          }
+          uri.protocol = protocol;
+          uri.searchParams.set("security", port == 443 ? "tls" : "none");
+          uri.searchParams.set("sni", port == 80 && protocol == reverse("sselv") ? "" : actualHost);
+          proxies.push(uri.toString());
+        }
+      }
+      document.registerProxies({ proxyIP: pIP, proxyPort, country, org }, proxies);
+    }
+
+    document.addPageButton("Prev", `/sub/${page > 0 ? page - 1 : 0}`, page > 0 ? false : true);
+    document.addPageButton("Next", `/sub/${page + 1}`, page < Math.floor(proxyList.length / 10) ? false : true);
+    return document.build();
+  } catch (error) {
+    return `An error occurred while generating the ${reverse("SSELV")} configurations. ${error}`;
+  }
+}
+
+// ============================================================
+// MAIN FETCH HANDLER
+// ============================================================
 export default {
   async fetch(request, env, ctx) {
     try {
+      env = env || {};
+      if (!env.PROXY_BANK_URL) env.PROXY_BANK_URL = PROXY_BANK_URL;
+
       const url = new URL(request.url);
-      APP_DOMAIN = url.hostname;
-      serviceName = APP_DOMAIN.split(".")[0];
 
-      const currentConfig = await getConfig(env);
-
-      if (url.pathname === "/api/get-proxy-list") {
-        const list = await getPrxList(currentConfig);
-        return new Response(JSON.stringify(list), {
-          headers: { 
-            ...CORS_HEADER_OPTIONS, 
-            "Content-Type": "application/json",
-            "Cache-Control": "no-store, no-cache, must-revalidate"
-          }
-        });
-      }
-
-      if (url.pathname.startsWith("/api/check")) {
-        const target = url.searchParams.get("ip");
-        if (!target || !target.includes(":")) {
-          return new Response(JSON.stringify({ status: "error", message: "Gunakan parameter ?ip=IP:PORT" }), {
-            status: 400,
-            headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" }
-          });
-        }
-        const hostPort = target.split("@")[0];
-        const [ip, port] = hostPort.split(":");
-        const res = await checkProxyInternal(ip, parseInt(port) || 443, 2500);
-        return new Response(JSON.stringify({
-          status: res.status,
-          ip: ip,
-          port: port,
-          latency: res.status === "active" ? `${res.latency}ms` : "timeout"
-        }), {
-          status: 200,
-          headers: { 
-            ...CORS_HEADER_OPTIONS, 
-            "Content-Type": "application/json",
-            "Cache-Control": "no-store, no-cache, must-revalidate"
-          }
-        });
-      }
-
-      const htmlContent = `
-      <!DOCTYPE html>
-      <html lang="id">
-      <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-        <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-        <meta http-equiv="Pragma" content="no-cache">
-        <meta http-equiv="Expires" content="0">
-        <title>Nautica Worker Dashboard</title>
-        <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: #000000; color: #00ffcc; padding: 16px; margin: 0; display: flex; justify-content: center; }
-          .card { background-color: #050505; padding: 20px; border-radius: 12px; width: 100%; max-width: 500px; box-shadow: 0 0 25px rgba(0, 255, 204, 0.2); border: 1px solid #00ffcc; position: relative; }
-          
-          .header-bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-          .menu-btn { font-size: 1.4rem; background: none; border: 1px solid #00ffcc; color: #00ffcc; border-radius: 6px; padding: 4px 10px; cursor: pointer; line-height: 1; }
-          .menu-btn:hover { background: #00ffcc; color: #000000; }
-          h2 { margin: 0; color: #00ffff; font-size: 1.1rem; text-align: center; text-shadow: 0 0 10px rgba(0, 255, 255, 0.8); flex-grow: 1; }
-          
-          .sidebar-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.75); display: none; z-index: 998; backdrop-filter: blur(2px); }
-          .sidebar { position: fixed; top: 0; left: -290px; width: 270px; height: 100%; background: #050505; border-right: 1px solid #00ffcc; box-shadow: 5px 0 25px rgba(0, 255, 204, 0.3); z-index: 999; transition: left 0.3s ease; padding: 20px 14px; box-sizing: border-box; }
-          .sidebar.open { left: 0; }
-          .sidebar h3 { margin-top: 0; color: #00ffff; font-size: 1.05rem; border-bottom: 1px dashed #00ffcc; padding-bottom: 8px; }
-          .side-item { display: block; width: 100%; text-align: left; padding: 12px; margin: 10px 0; background: #000000; border: 1px solid #00ffcc; border-radius: 6px; color: #00ffcc; font-size: 0.9rem; font-weight: 600; cursor: pointer; transition: 0.2s; }
-          .side-item:hover, .side-item.active { background: #00ffcc; color: #000000; font-weight: bold; }
-          .close-btn { float: right; background: none; border: none; color: #ff073a; font-size: 1.2rem; font-weight: bold; cursor: pointer; }
-
-          h3 { color: #39ff14; font-size: 0.95rem; margin-top: 16px; margin-bottom: 6px; border-bottom: 1px dashed #39ff14; padding-bottom: 4px; text-shadow: 0 0 8px rgba(57, 255, 20, 0.6); }
-          label { font-size: 0.8rem; font-weight: 600; color: #00ffcc; display: block; margin-top: 10px; margin-bottom: 4px; }
-          input, select { width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #00ffcc; background: #000000; color: #ffffff; box-sizing: border-box; font-size: 0.85rem; font-family: monospace; }
-          textarea { width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #00ffcc; background: #000000; color: #ffffff; box-sizing: border-box; font-size: 0.85rem; font-family: monospace; min-height: 140px; resize: vertical; }
-          input:focus, select:focus, textarea:focus { outline: none; border-color: #39ff14; box-shadow: 0 0 10px rgba(57, 255, 20, 0.6); }
-          
-          .btn-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 6px; }
-          .btn-mode { padding: 9px 4px; border: 1px solid #00ffff; border-radius: 6px; background: #000000; color: #00ffff; font-weight: bold; cursor: pointer; font-size: 0.75rem; transition: 0.2s; text-align: center; }
-          .btn-mode:hover { background: #00ffff; color: #000000; }
-          .btn-mode.rev { border-color: #ff073a; color: #ff073a; }
-          .btn-mode.rev:hover { background: #ff073a; color: #000000; }
-          .btn-mode.cdn { border-color: #bf00ff; color: #bf00ff; }
-          .btn-mode.cdn:hover { background: #bf00ff; color: #000000; }
-
-          .btn-gen { background-color: #000000; color: #39ff14; border: 1px solid #39ff14; width: 100%; padding: 10px; border-radius: 6px; font-weight: bold; cursor: pointer; margin-top: 12px; }
-          .btn-gen:hover { background-color: #39ff14; color: #000000; }
-          
-          .btn-copy { background-color: #000000; padding: 6px 12px; border: 1px solid #00ffff; border-radius: 4px; color: #00ffff; font-size: 0.75rem; cursor: pointer; float: right; font-weight: bold; }
-          .btn-copy:hover { background-color: #00ffff; color: #000000; }
-          .btn-del { background-color: #000000; color: #ff073a; border: 1px solid #ff073a; padding: 6px 12px; border-radius: 6px; font-size: 0.8rem; cursor: pointer; margin-top: 6px; display: inline-block; }
-          
-          .status { margin-top: 14px; font-size: 0.85rem; text-align: center; }
-          .success { color: #39ff14; }
-          .error { color: #ff073a; }
-          
-          .out-box { background: #000000; border: 1px solid #00ffcc; padding: 10px; border-radius: 6px; word-break: break-all; font-family: monospace; font-size: 0.78rem; margin-top: 8px; color: #39ff14; user-select: all; -webkit-user-select: all; }
-          .custom-box { background: #000000; border: 1px dashed #00ffcc; padding: 10px; border-radius: 6px; margin-top: 8px; }
-          .prx-item { background: #000000; border: 1px solid #00ffcc; padding: 8px 12px; border-radius: 6px; margin-top: 6px; display: flex; justify-content: space-between; align-items: center; font-size: 0.85rem; }
-
-          .status-badge { display: flex; align-items: center; justify-content: center; gap: 8px; background-color: rgba(57, 255, 20, 0.08); border: 1px solid #39ff14; color: #39ff14; padding: 8px 12px; border-radius: 20px; font-size: 0.8rem; font-weight: 600; margin-bottom: 14px; }
-          .pulse-dot { width: 8px; height: 8px; background-color: #39ff14; border-radius: 50%; box-shadow: 0 0 8px #39ff14; animation: pulse 1.6s infinite; }
-          @keyframes pulse { 0% { transform: scale(0.95); } 70% { transform: scale(1); } 100% { transform: scale(0.95); } }
-        </style>
-      </head>
-      <body>
-        <div class="sidebar-overlay" id="overlay" onclick="closeSidebar()"></div>
-        <div class="sidebar" id="sidebar">
-          <button class="close-btn" onclick="closeSidebar()">✖</button>
-          <h3>⚡ MENU NAVIGASI</h3>
-          <button type="button" class="side-item active" onclick="switchNav('gen')">⚡ Generator VLESS</button>
-          <button type="button" class="side-item" onclick="switchNav('add-prx')">➕ Add Proxy</button>
-          <button type="button" class="side-item" onclick="switchNav('settings')">⚙️ Settings (Speed & KV)</button>
-        </div>
-
-        <div class="card">
-          <div class="header-bar">
-            <button class="menu-btn" onclick="openSidebar()">☰</button>
-            <h2>⚡ DDFATHUVLES ULTRA SPEED</h2>
-            <div style="width:34px;"></div>
-          </div>
-
-          <div class="status-badge"><span class="pulse-dot"></span> Full-Speed Pipeline Active (Zero-Lag)</div>
-
-          <!-- TAB 1: GENERATOR -->
-          <div id="tab-gen">
-            <label>UUID / PASS:</label>
-            <input type="text" id="gen_uuid" value="${crypto.randomUUID()}">
-
-            <label>BUG HOST (SNI / CDN):</label>
-            <input type="text" id="gen_bug" value="api.quipper.com" placeholder="contoh: api.quipper.com">
-
-            <label>PORT TARGET:</label>
-            <select id="gen_port">
-              <option value="443" selected>443 (TLS / HTTPS)</option>
-              <option value="80">80 (NTLS / HTTP)</option>
-              <option value="8080">8080 (NTLS Alternate)</option>
-              <option value="8443">8443 (TLS Alternate)</option>
-            </select>
-
-            <label style="margin-top: 8px;">🔍 CARI / FILTER PROXY:</label>
-            <input type="text" id="gen_search" style="text-transform: uppercase;" placeholder="Ketik ALL atau ID / SG / US..." oninput="this.value = this.value.toUpperCase(); filterProxyList()">
-
-            <label style="margin-top: 8px;">PILIH TARGET PROXY IP:</label>
-            <select id="gen_proxy_select" onchange="toggleCustomProxyInput()">
-              <option value="CUSTOM">✏️ Custom / Manual Proxy Input</option>
-            </select>
-
-            <div id="custom_proxy_field">
-              <label>Custom Proxy (Bisa IP:Port atau IP:Port@User:Pass):</label>
-              <input type="text" id="gen_ip_custom" value="172.232.249.224:2053" placeholder="contoh: 172.232.249.224:2053 atau 172.232.249.224:2053@user:pass">
-            </div>
-
-            <h3>▌ BUG SNI (NORMAL / STANDAR)</h3>
-            <div class="btn-grid">
-              <button type="button" class="btn-mode" onclick="makeSingleConfig('VLESS_STD')">VLESS STD</button>
-              <button type="button" class="btn-mode" onclick="makeSingleConfig('TROJAN_STD')">TROJAN STD</button>
-              <button type="button" class="btn-mode" onclick="makeSingleConfig('VMESS_STD')">VMESS STD</button>
-            </div>
-
-            <h3>▌ BUG SNI (REVERSE)</h3>
-            <div class="btn-grid">
-              <button type="button" class="btn-mode rev" onclick="makeSingleConfig('VLESS_REV')">VLESS REV</button>
-              <button type="button" class="btn-mode rev" onclick="makeSingleConfig('TROJAN_REV')">TROJAN REV</button>
-              <button type="button" class="btn-mode rev" onclick="makeSingleConfig('VMESS_REV')">VMESS REV</button>
-            </div>
-
-            <h3>▌ BUG CDN (PROXY PORT)</h3>
-            <div class="btn-grid">
-              <button type="button" class="btn-mode cdn" onclick="makeSingleConfig('VLESS_CDN')">VLESS CDN</button>
-              <button type="button" class="btn-mode cdn" onclick="makeSingleConfig('TROJAN_CDN')">TROJAN CDN</button>
-              <button type="button" class="btn-mode cdn" onclick="makeSingleConfig('VMESS_CDN')">VMESS CDN</button>
-            </div>
-
-            <div id="gen_results" style="display:none; margin-top: 16px;">
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <strong id="result_title" style="font-size:0.85rem; color:#00ffff;">RESULT CONFIG:</strong>
-                <button type="button" class="btn-copy" onclick="copyText('out_result')">[COPY]</button>
-              </div>
-              <div class="out-box" id="out_result"></div>
-            </div>
-          </div>
-
-          <!-- TAB 2: ADD PROXY -->
-          <div id="tab-add-prx" style="display: none;">
-            <h3>➕ Daftarkan Custom Proxy Baru</h3>
-            <form id="addProxyForm">
-              <label>IP / Host Proxy:</label>
-              <input type="text" id="new_prx_ip" placeholder="contoh: 172.232.249.224" required>
-
-              <label>Port Proxy:</label>
-              <input type="number" id="new_prx_port" placeholder="contoh: 2053" value="2053" required>
-
-              <label>Kode Negara (CC):</label>
-              <input type="text" id="new_prx_cc" style="text-transform: uppercase;" oninput="this.value = this.value.toUpperCase();" placeholder="contoh: ID / SG / US" value="ID" required>
-
-              <label>Nama ISP / Org / Label:</label>
-              <input type="text" id="new_prx_org" placeholder="contoh: Custom-VPS-Saya" value="My-Server">
-
-              <button type="submit" class="btn-gen">💾 Simpan Proxy Baru Ke KV</button>
-            </form>
-
-            <h3 style="margin-top: 20px;">📋 Daftar Custom Proxy Tersimpan</h3>
-            <div id="custom_prx_container"></div>
-          </div>
-
-          <!-- TAB 3: SETTINGS KV -->
-          <div id="tab-settings" style="display: none;">
-            <form id="configForm">
-              <h3>🚀 Fitur Performa & Kecepatan (Speed Tuning)</h3>
-              <label>1. Mode Zero-Copy & Native Pipe Stream:</label>
-              <select id="ZERO_COPY_MODE">
-                <option value="ON" ${currentConfig.ZERO_COPY_MODE === 'ON' ? 'selected' : ''}>🟢 ON (Aktif - Pangkas Delay Paket)</option>
-                <option value="OFF" ${currentConfig.ZERO_COPY_MODE === 'OFF' ? 'selected' : ''}>🔴 OFF (Standard Stream)</option>
-              </select>
-
-              <label style="margin-top: 8px;">2. Early-Socket Flush:</label>
-              <select id="EARLY_FLUSH_MODE">
-                <option value="ON" ${currentConfig.EARLY_FLUSH_MODE === 'ON' ? 'selected' : ''}>🟢 ON (Aktif - Koneksi Instan)</option>
-                <option value="OFF" ${currentConfig.EARLY_FLUSH_MODE === 'OFF' ? 'selected' : ''}>🔴 OFF (Normal Flush)</option>
-              </select>
-
-              <label style="margin-top: 8px;">3. Stream Buffer Window:</label>
-              <select id="STREAM_BUFFER_MODE">
-                <option value="HIGH_THROUGHPUT" ${currentConfig.STREAM_BUFFER_MODE === 'HIGH_THROUGHPUT' ? 'selected' : ''}>🚀 High-Throughput Mode</option>
-                <option value="LOW_LATENCY" ${currentConfig.STREAM_BUFFER_MODE === 'LOW_LATENCY' ? 'selected' : ''}>⚡ Low-Latency Mode</option>
-              </select>
-
-              <label style="margin-top: 8px;">4. Status TCP Optimization Legacy:</label>
-              <select id="TCP_OPTIMIZE_MODE">
-                <option value="OFF" ${currentConfig.TCP_OPTIMIZE_MODE === 'OFF' ? 'selected' : ''}>🔴 OFF (Dimatikan)</option>
-                <option value="ON" ${currentConfig.TCP_OPTIMIZE_MODE === 'ON' ? 'selected' : ''}>🟢 ON (Diaktifkan)</option>
-              </select>
-
-              <h3>📦 Raw JSON Proxy (Simpan ke KV)</h3>
-              <textarea id="RAW_KV_JSON_DATA" placeholder='{"IDKUY": ["172.232.249.224:2053", "172.232.249.224:2053@user:pass"]}'>${currentConfig.RAW_KV_JSON_DATA || ''}</textarea>
-
-              <h3>📄 Raw TXT Proxy Bank (Simpan ke KV)</h3>
-              <textarea id="RAW_KV_TXT_DATA" placeholder="152.32.181.246,44070,AE,UCLOUD...">${currentConfig.RAW_KV_TXT_DATA || ''}</textarea>
-
-              <h3>🌐 DNS Settings</h3>
-              <label>Pilih Preset / Riwayat DNS dari KV:</label>
-              <select id="dns_select" onchange="handleDnsSelectChange()">
-                <option value="DEFAULT_SCRIPT">⚙️ Default Script (DoH Cloudflare)</option>
-              </select>
-              <button type="button" id="btn_delete_dns" class="btn-del" style="display:none;" onclick="deleteSelectedDns()">🗑️ Hapus Preset DNS Ini</button>
-
-              <div id="dns_custom_fields" class="custom-box" style="display: none;">
-                <label>Protokol DNS:</label>
-                <select id="DNS_TYPE" onchange="toggleDohInput()">
-                  <option value="DOH" selected>DNS over HTTPS (DoH)</option>
-                  <option value="UDP">UDP Standard</option>
-                </select>
-
-                <div id="doh_field" style="display: block;">
-                  <label>DoH Resolver URL Custom:</label>
-                  <input type="url" id="DOH_URL" value="${currentConfig.DOH_URL}">
-                </div>
-
-                <div id="udp_fields" style="display: none;">
-                  <label>DNS Server Address (UDP) Custom:</label>
-                  <input type="text" id="DNS_SERVER_ADDRESS" value="${currentConfig.DNS_SERVER_ADDRESS}">
-
-                  <label>DNS Server Port (UDP) Custom:</label>
-                  <input type="number" id="DNS_SERVER_PORT" value="${currentConfig.DNS_SERVER_PORT}">
-                </div>
-              </div>
-
-              <h3>📡 UDP Handling & Relay</h3>
-              <label>Mode UDP Routing:</label>
-              <select id="UDP_MODE" onchange="toggleRelayDisplay()">
-                <option value="RELAY" ${currentConfig.UDP_MODE === 'RELAY' ? 'selected' : ''}>UDP Relay Server</option>
-                <option value="NATIVE" ${currentConfig.UDP_MODE === 'NATIVE' ? 'selected' : ''}>Native Outbound Direct</option>
-              </select>
-
-              <div id="relay_wrapper">
-                <label>Pilih Preset / Riwayat UDP Relay dari KV:</label>
-                <select id="relay_select" onchange="handleRelaySelectChange()">
-                  <option value="DEFAULT_SCRIPT">⚙️ Default Script (Reset ke udp-relay.hobihaus.space)</option>
-                </select>
-                <button type="button" id="btn_delete_relay" class="btn-del" style="display:none;" onclick="deleteSelectedRelay()">🗑️ Hapus Preset Relay Ini</button>
-
-                <div id="relay_custom_fields" class="custom-box" style="display: none;">
-                  <label>UDP Relay Host Custom:</label>
-                  <input type="text" id="UDP_RELAY_HOST" value="${currentConfig.UDP_RELAY_HOST}">
-
-                  <label>UDP Relay Port Custom:</label>
-                  <input type="number" id="UDP_RELAY_PORT" value="${currentConfig.UDP_RELAY_PORT}">
-                </div>
-              </div>
-
-              <h3>🔗 General & Proxy URL Settings</h3>
-              <label>Reverse Proxy Target Domain (Boleh Kosong):</label>
-              <input type="text" id="REVERSE_PRX_TARGET" value="${currentConfig.REVERSE_PRX_TARGET}" placeholder="contoh: google.com">
-
-              <label>Proxy Bank TXT URL:</label>
-              <select id="prx_bank_select" onchange="handlePrxBankSelectChange()">
-                <option value="DEFAULT_SCRIPT">⚙️ Default Script (Reset ke Default URL)</option>
-              </select>
-              <button type="button" id="btn_delete_prx_bank" class="btn-del" style="display:none;" onclick="deleteSelectedPrxBank()">🗑️ Hapus Preset URL Ini</button>
-              
-              <div id="prx_bank_custom_box" class="custom-box" style="display: none;">
-                <label>Custom Proxy Bank TXT URL:</label>
-                <input type="url" id="PRX_BANK_URL" value="${currentConfig.PRX_BANK_URL}">
-              </div>
-
-              <label style="margin-top: 10px;">KV Proxy List JSON URL:</label>
-              <select id="kv_prx_select" onchange="handleKvPrxSelectChange()">
-                <option value="DEFAULT_SCRIPT">⚙️ Default Script (Reset ke Default JSON)</option>
-              </select>
-              <button type="button" id="btn_delete_kv_prx" class="btn-del" style="display:none;" onclick="deleteSelectedKvPrx()">🗑️ Hapus Preset URL Ini</button>
-              
-              <div id="kv_prx_custom_box" class="custom-box" style="display: none;">
-                <label>Custom KV Proxy JSON URL:</label>
-                <input type="url" id="KV_PRX_URL" value="${currentConfig.KV_PRX_URL}">
-              </div>
-
-              <button type="submit" class="btn-gen">Simpan Konfigurasi Ke KV</button>
-            </form>
-          </div>
-
-          <div id="status" class="status"></div>
-        </div>
-
-        <script>
-          const currentWorkerHost = "${APP_DOMAIN}";
-          let rawProxyList = [];
-          let currentConfig = ${JSON.stringify(currentConfig)};
-
-          const DEFAULT_SCRIPT_DNS = { type: "DOH", dohUrl: "https://cloudflare-dns.com/dns-query", addr: "1.1.1.1", port: "53" };
-          const DEFAULT_SCRIPT_RELAY = { host: "udp-relay.hobihaus.space", port: "7300" };
-          const DEFAULT_SCRIPT_PRX_BANK = "https://raw.githubusercontent.com/Ddfathu/nauticamod/refs/heads/main/proxy.txt";
-          const DEFAULT_SCRIPT_KV_PRX = "https://raw.githubusercontent.com/Ddfathu/nauticamod/refs/heads/main/proxy.json";
-
-          window.addEventListener('DOMContentLoaded', async () => {
-            loadProxyList();
-            renderDnsOptions();
-            renderRelayOptions();
-            renderPrxBankOptions();
-            renderKvPrxOptions();
-            renderCustomProxyList();
-            toggleRelayDisplay();
-          });
-
-          function openSidebar() {
-            document.getElementById('sidebar').classList.add('open');
-            document.getElementById('overlay').style.display = 'block';
-          }
-
-          function closeSidebar() {
-            document.getElementById('sidebar').classList.remove('open');
-            document.getElementById('overlay').style.display = 'none';
-          }
-
-          function switchNav(tab) {
-            document.getElementById('tab-gen').style.display = tab === 'gen' ? 'block' : 'none';
-            document.getElementById('tab-add-prx').style.display = tab === 'add-prx' ? 'block' : 'none';
-            document.getElementById('tab-settings').style.display = tab === 'settings' ? 'block' : 'none';
-            
-            const btns = document.querySelectorAll('.side-item');
-            btns[0].classList.toggle('active', tab === 'gen');
-            btns[1].classList.toggle('active', tab === 'add-prx');
-            btns[2].classList.toggle('active', tab === 'settings');
-            
-            closeSidebar();
-          }
-
-          function renderCustomProxyList() {
-            const container = document.getElementById('custom_prx_container');
-            container.innerHTML = '';
-
-            if (!currentConfig.CUSTOM_PRX_LIST || currentConfig.CUSTOM_PRX_LIST.length === 0) {
-              container.innerHTML = '<div style="font-size:0.8rem; color:#00ffcc; margin-top:8px;">Belum ada proxy kustom tersimpan.</div>';
-              return;
-            }
-
-            currentConfig.CUSTOM_PRX_LIST.forEach((p, idx) => {
-              const item = document.createElement('div');
-              item.className = 'prx-item';
-              item.innerHTML = '<div><strong style="color:#00ffff;">[' + p.country + '] ' + p.prxIP + ':' + p.prxPort + '</strong> <br><span style="font-size:0.75rem; color:#39ff14;">' + p.org + '</span></div>' +
-                '<button type="button" class="btn-del" onclick="deleteCustomProxy(' + idx + ')">🗑️ Hapus</button>';
-              container.appendChild(item);
-            });
-          }
-
-          document.getElementById('addProxyForm').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            let ip = document.getElementById('new_prx_ip').value.trim();
-            const port = document.getElementById('new_prx_port').value.trim();
-            const cc = document.getElementById('new_prx_cc').value.trim().toUpperCase();
-            const org = document.getElementById('new_prx_org').value.trim() || 'Custom-Proxy';
-
-            if (ip.includes(':')) {
-              ip = ip.split(':')[0];
-            }
-
-            if (!ip || !port) return;
-
-            const newEntry = { prxIP: ip, prxPort: port, country: cc, org: org };
-
-            currentConfig.CUSTOM_PRX_LIST = (currentConfig.CUSTOM_PRX_LIST || []).filter(p => !(p.prxIP === ip && p.prxPort === port));
-            currentConfig.CUSTOM_PRX_LIST.unshift(newEntry);
-
-            await saveDirectPayloadToKV({ CUSTOM_PRX_LIST: currentConfig.CUSTOM_PRX_LIST });
-          });
-
-          async function deleteCustomProxy(idx) {
-            if (confirm('Hapus proxy kustom ini dari KV?')) {
-              currentConfig.CUSTOM_PRX_LIST.splice(idx, 1);
-              await saveDirectPayloadToKV({ CUSTOM_PRX_LIST: currentConfig.CUSTOM_PRX_LIST });
-            }
-          }
-
-          function renderDnsOptions() {
-            const select = document.getElementById('dns_select');
-            select.innerHTML = '<option value="DEFAULT_SCRIPT">⚙️ Default Script (DoH Cloudflare)</option>';
-
-            (currentConfig.DNS_HISTORY || []).forEach((item, index) => {
-              const opt = document.createElement('option');
-              opt.value = index;
-              opt.innerText = (item.type === 'DOH' ? '[DoH] ' : '[UDP] ') + item.label;
-
-              if (item.type === currentConfig.DNS_TYPE) {
-                if (item.type === 'DOH' && item.dohUrl === currentConfig.DOH_URL) {
-                  opt.selected = true;
-                } else if (item.type === 'UDP' && item.addr === currentConfig.DNS_SERVER_ADDRESS && item.port == currentConfig.DNS_SERVER_PORT) {
-                  opt.selected = true;
-                }
-              }
-              select.appendChild(opt);
-            });
-
-            const customOpt = document.createElement('option');
-            customOpt.value = 'CUSTOM';
-            customOpt.innerText = '✏️ Custom Input DNS Baru...';
-            select.appendChild(customOpt);
-
-            handleDnsSelectChange();
-          }
-
-          function handleDnsSelectChange() {
-            const val = document.getElementById('dns_select').value;
-            const customBox = document.getElementById('dns_custom_fields');
-            const delBtn = document.getElementById('btn_delete_dns');
-
-            if (val === 'DEFAULT_SCRIPT') {
-              customBox.style.display = 'none';
-              delBtn.style.display = 'none';
-              document.getElementById('DNS_TYPE').value = DEFAULT_SCRIPT_DNS.type;
-              document.getElementById('DOH_URL').value = DEFAULT_SCRIPT_DNS.dohUrl;
-              document.getElementById('DNS_SERVER_ADDRESS').value = DEFAULT_SCRIPT_DNS.addr;
-              document.getElementById('DNS_SERVER_PORT').value = DEFAULT_SCRIPT_DNS.port;
-              toggleDohInput();
-            } else if (val === 'CUSTOM') {
-              customBox.style.display = 'block';
-              delBtn.style.display = 'none';
-            } else {
-              customBox.style.display = 'none';
-              const idx = parseInt(val);
-              const selectedItem = currentConfig.DNS_HISTORY[idx];
-              document.getElementById('DNS_TYPE').value = selectedItem.type;
-              if (selectedItem.type === 'DOH') {
-                document.getElementById('DOH_URL').value = selectedItem.dohUrl;
-              } else {
-                document.getElementById('DNS_SERVER_ADDRESS').value = selectedItem.addr;
-                document.getElementById('DNS_SERVER_PORT').value = selectedItem.port;
-              }
-              toggleDohInput();
-              delBtn.style.display = selectedItem.isDefault ? 'none' : 'inline-block';
-            }
-          }
-
-          async function deleteSelectedDns() {
-            const val = document.getElementById('dns_select').value;
-            if (val === 'CUSTOM' || val === 'DEFAULT_SCRIPT') return;
-            const idx = parseInt(val);
-
-            if (confirm('Yakin ingin menghapus preset DNS ini dari KV?')) {
-              currentConfig.DNS_HISTORY.splice(idx, 1);
-              await saveDirectPayloadToKV({ DNS_HISTORY: currentConfig.DNS_HISTORY });
-            }
-          }
-
-          function toggleDohInput() {
-            const type = document.getElementById('DNS_TYPE').value;
-            document.getElementById('doh_field').style.display = type === 'DOH' ? 'block' : 'none';
-            document.getElementById('udp_fields').style.display = type === 'UDP' ? 'block' : 'none';
-          }
-
-          function renderRelayOptions() {
-            const select = document.getElementById('relay_select');
-            select.innerHTML = '<option value="DEFAULT_SCRIPT">⚙️ Default Script (Reset ke udp-relay.hobihaus.space)</option>';
-
-            (currentConfig.RELAY_HISTORY || []).forEach((item, index) => {
-              const opt = document.createElement('option');
-              opt.value = index;
-              opt.innerText = item.label;
-
-              if (item.host === currentConfig.UDP_RELAY_HOST && item.port == currentConfig.UDP_RELAY_PORT) {
-                opt.selected = true;
-              }
-              select.appendChild(opt);
-            });
-
-            const customOpt = document.createElement('option');
-            customOpt.value = 'CUSTOM';
-            customOpt.innerText = '✏️ Custom Input Relay Baru...';
-            select.appendChild(customOpt);
-
-            handleRelaySelectChange();
-          }
-
-          function handleRelaySelectChange() {
-            const val = document.getElementById('relay_select').value;
-            const customBox = document.getElementById('relay_custom_fields');
-            const delBtn = document.getElementById('btn_delete_relay');
-
-            if (val === 'DEFAULT_SCRIPT') {
-              customBox.style.display = 'none';
-              delBtn.style.display = 'none';
-              document.getElementById('UDP_RELAY_HOST').value = DEFAULT_SCRIPT_RELAY.host;
-              document.getElementById('UDP_RELAY_PORT').value = DEFAULT_SCRIPT_RELAY.port;
-            } else if (val === 'CUSTOM') {
-              customBox.style.display = 'block';
-              delBtn.style.display = 'none';
-            } else {
-              customBox.style.display = 'none';
-              const idx = parseInt(val);
-              const selectedItem = currentConfig.RELAY_HISTORY[idx];
-              document.getElementById('UDP_RELAY_HOST').value = selectedItem.host;
-              document.getElementById('UDP_RELAY_PORT').value = selectedItem.port;
-              delBtn.style.display = selectedItem.isDefault ? 'none' : 'inline-block';
-            }
-          }
-
-          async function deleteSelectedRelay() {
-            const val = document.getElementById('relay_select').value;
-            if (val === 'CUSTOM' || val === 'DEFAULT_SCRIPT') return;
-            const idx = parseInt(val);
-
-            if (confirm('Yakin ingin menghapus server UDP Relay ini dari KV?')) {
-              currentConfig.RELAY_HISTORY.splice(idx, 1);
-              await saveDirectPayloadToKV({ RELAY_HISTORY: currentConfig.RELAY_HISTORY });
-            }
-          }
-
-          function toggleRelayDisplay() {
-            const mode = document.getElementById('UDP_MODE').value;
-            document.getElementById('relay_wrapper').style.display = mode === 'RELAY' ? 'block' : 'none';
-          }
-
-          function renderPrxBankOptions() {
-            const select = document.getElementById('prx_bank_select');
-            select.innerHTML = '<option value="DEFAULT_SCRIPT">⚙️ Default Script (Reset ke Default URL)</option>';
-
-            (currentConfig.PRX_BANK_HISTORY || []).forEach((item, index) => {
-              const opt = document.createElement('option');
-              opt.value = index;
-              opt.innerText = item.label;
-
-              if (item.url === currentConfig.PRX_BANK_URL) {
-                opt.selected = true;
-              }
-              select.appendChild(opt);
-            });
-
-            const customOpt = document.createElement('option');
-            customOpt.value = 'CUSTOM';
-            customOpt.innerText = '✏️ Custom URL Proxy Bank Baru...';
-            select.appendChild(customOpt);
-
-            handlePrxBankSelectChange();
-          }
-
-          function handlePrxBankSelectChange() {
-            const val = document.getElementById('prx_bank_select').value;
-            const customBox = document.getElementById('prx_bank_custom_box');
-            const delBtn = document.getElementById('btn_delete_prx_bank');
-
-            if (val === 'DEFAULT_SCRIPT') {
-              customBox.style.display = 'none';
-              delBtn.style.display = 'none';
-              document.getElementById('PRX_BANK_URL').value = DEFAULT_SCRIPT_PRX_BANK;
-            } else if (val === 'CUSTOM') {
-              customBox.style.display = 'block';
-              delBtn.style.display = 'none';
-            } else {
-              customBox.style.display = 'none';
-              const idx = parseInt(val);
-              const selectedItem = currentConfig.PRX_BANK_HISTORY[idx];
-              document.getElementById('PRX_BANK_URL').value = selectedItem.url;
-              delBtn.style.display = selectedItem.isDefault ? 'none' : 'inline-block';
-            }
-          }
-
-          async function deleteSelectedPrxBank() {
-            const val = document.getElementById('prx_bank_select').value;
-            if (val === 'CUSTOM' || val === 'DEFAULT_SCRIPT') return;
-            const idx = parseInt(val);
-
-            if (confirm('Yakin ingin menghapus preset Proxy Bank URL ini dari KV?')) {
-              currentConfig.PRX_BANK_HISTORY.splice(idx, 1);
-              await saveDirectPayloadToKV({ PRX_BANK_HISTORY: currentConfig.PRX_BANK_HISTORY });
-            }
-          }
-
-          function renderKvPrxOptions() {
-            const select = document.getElementById('kv_prx_select');
-            select.innerHTML = '<option value="DEFAULT_SCRIPT">⚙️ Default Script (Reset ke Default JSON)</option>';
-
-            (currentConfig.KV_PRX_HISTORY || []).forEach((item, index) => {
-              const opt = document.createElement('option');
-              opt.value = index;
-              opt.innerText = item.label;
-
-              if (item.url === currentConfig.KV_PRX_URL) {
-                opt.selected = true;
-              }
-              select.appendChild(opt);
-            });
-
-            const customOpt = document.createElement('option');
-            customOpt.value = 'CUSTOM';
-            customOpt.innerText = '✏️ Custom URL KV Proxy JSON Baru...';
-            select.appendChild(customOpt);
-
-            handleKvPrxSelectChange();
-          }
-
-          function handleKvPrxSelectChange() {
-            const val = document.getElementById('kv_prx_select').value;
-            const customBox = document.getElementById('kv_prx_custom_box');
-            const delBtn = document.getElementById('btn_delete_kv_prx');
-
-            if (val === 'DEFAULT_SCRIPT') {
-              customBox.style.display = 'none';
-              delBtn.style.display = 'none';
-              document.getElementById('KV_PRX_URL').value = DEFAULT_SCRIPT_KV_PRX;
-            } else if (val === 'CUSTOM') {
-              customBox.style.display = 'block';
-              delBtn.style.display = 'none';
-            } else {
-              customBox.style.display = 'none';
-              const idx = parseInt(val);
-              const selectedItem = currentConfig.KV_PRX_HISTORY[idx];
-              document.getElementById('KV_PRX_URL').value = selectedItem.url;
-              delBtn.style.display = selectedItem.isDefault ? 'none' : 'inline-block';
-            }
-          }
-
-          async function deleteSelectedKvPrx() {
-            const val = document.getElementById('kv_prx_select').value;
-            if (val === 'CUSTOM' || val === 'DEFAULT_SCRIPT') return;
-            const idx = parseInt(val);
-
-            if (confirm('Yakin ingin menghapus preset KV Proxy JSON URL ini dari KV?')) {
-              currentConfig.KV_PRX_HISTORY.splice(idx, 1);
-              await saveDirectPayloadToKV({ KV_PRX_HISTORY: currentConfig.KV_PRX_HISTORY });
-            }
-          }
-
-          async function loadProxyList() {
-            try {
-              const res = await fetch('/api/get-proxy-list');
-              rawProxyList = await res.json();
-              renderProxyOptions(rawProxyList);
-            } catch (e) {
-              console.error('Gagal load list proxy:', e);
-            }
-          }
-
-          function renderProxyOptions(list) {
-            const select = document.getElementById('gen_proxy_select');
-            select.innerHTML = '<option value="CUSTOM">✏️ Custom / Manual Proxy Input</option>';
-
-            if (list && list.length > 0) {
-              list.forEach(p => {
-                const opt = document.createElement('option');
-                opt.value = p.prxIP + ':' + p.prxPort;
-                opt.innerText = '[' + p.country + '] ' + p.prxIP + ':' + p.prxPort + ' (' + p.org + ')';
-                select.appendChild(opt);
-              });
-            }
-            toggleCustomProxyInput();
-          }
-
-          function filterProxyList() {
-            const query = document.getElementById('gen_search').value.trim().toUpperCase();
-
-            if (query === '' || query === 'ALL') {
-              renderProxyOptions(rawProxyList);
-              return;
-            }
-
-            const filtered = rawProxyList.filter(p => {
-              const country = (p.country || '').trim().toUpperCase();
-              return country === query;
-            });
-
-            renderProxyOptions(filtered);
-          }
-
-          function toggleCustomProxyInput() {
-            const val = document.getElementById('gen_proxy_select').value;
-            document.getElementById('custom_proxy_field').style.display = (val === 'CUSTOM') ? 'block' : 'none';
-          }
-
-          function makeSingleConfig(mode) {
-            let bug = document.getElementById('gen_bug').value.trim();
-            if (bug.includes(':')) {
-              bug = bug.split(':')[0];
-            }
-
-            const selectedPort = document.getElementById('gen_port').value;
-            const proxySelect = document.getElementById('gen_proxy_select').value;
-            let proxy = '';
-
-            if (proxySelect === 'CUSTOM') {
-              proxy = document.getElementById('gen_ip_custom').value.trim();
-            } else {
-              proxy = proxySelect;
-            }
-
-            if (!proxy) {
-              alert('Silakan tentukan/pilih IP Proxy!');
-              return;
-            }
-
-            const uuid = document.getElementById('gen_uuid').value.trim();
-            const pathStr = '/' + proxy;
-
-            const isNTLS = (selectedPort === '80' || selectedPort === '8080');
-            const secMode = isNTLS ? 'none' : 'tls';
-
-            let finalLink = '';
-            let titleText = '';
-
-            switch (mode) {
-              case 'VLESS_STD':
-                titleText = 'DDFATHU-VLESS-SNI-WS (STD)';
-                finalLink = "vless://" + uuid + "@" + bug + ":" + selectedPort + "?encryption=none&type=ws&host=" + currentWorkerHost + "&path=" + encodeURIComponent(pathStr) + "&security=" + secMode + (secMode === 'tls' ? "&sni=" + currentWorkerHost : "") + "#VLESS-STD-" + bug;
-                break;
-              case 'TROJAN_STD':
-                titleText = 'DDFATHU-TROJAN-SNI-WS (STD)';
-                finalLink = "trojan://" + uuid + "@" + bug + ":" + selectedPort + "?type=ws&host=" + currentWorkerHost + "&path=" + encodeURIComponent(pathStr) + "&security=" + secMode + (secMode === 'tls' ? "&sni=" + currentWorkerHost : "") + "#Trojan-STD-" + bug;
-                break;
-              case 'VMESS_STD': {
-                titleText = 'DDFATHU-VMESS-SNI-WS (STD)';
-                const vmessJson = {
-                  v: "2",
-                  ps: "VMESS-STD-" + bug,
-                  add: bug,
-                  port: selectedPort,
-                  id: uuid,
-                  aid: "0",
-                  scy: "zero",
-                  net: "ws",
-                  type: "none",
-                  host: currentWorkerHost,
-                  path: pathStr,
-                  tls: isNTLS ? "" : "tls",
-                  sni: isNTLS ? "" : currentWorkerHost,
-                  alpn: ""
-                };
-                finalLink = "vmess://" + btoa(unescape(encodeURIComponent(JSON.stringify(vmessJson))));
-                break;
-              }
-
-              case 'VLESS_REV':
-                titleText = 'DDFATHU-VLESS-SNI-WS (REV)';
-                finalLink = "vless://" + uuid + "@" + currentWorkerHost + ":" + selectedPort + "?encryption=none&type=ws&host=" + bug + "&path=" + encodeURIComponent(pathStr) + "&security=" + secMode + (secMode === 'tls' ? "&sni=" + bug : "") + "#VLESS-REV-" + bug;
-                break;
-              case 'TROJAN_REV':
-                titleText = 'DDFATHU-TROJAN-SNI-WS (REV)';
-                finalLink = "trojan://" + uuid + "@" + currentWorkerHost + ":" + selectedPort + "?type=ws&host=" + bug + "&path=" + encodeURIComponent(pathStr) + "&security=" + secMode + (secMode === 'tls' ? "&sni=" + bug : "") + "#Trojan-REV-" + bug;
-                break;
-              case 'VMESS_REV': {
-                titleText = 'DDFATHU-VMESS-SNI-WS (REV)';
-                const vmessJson = {
-                  v: "2",
-                  ps: "VMESS-REV-" + bug,
-                  add: currentWorkerHost,
-                  port: selectedPort,
-                  id: uuid,
-                  aid: "0",
-                  scy: "zero",
-                  net: "ws",
-                  type: "none",
-                  host: bug,
-                  path: pathStr,
-                  tls: isNTLS ? "" : "tls",
-                  sni: isNTLS ? "" : bug,
-                  alpn: ""
-                };
-                finalLink = "vmess://" + btoa(unescape(encodeURIComponent(JSON.stringify(vmessJson))));
-                break;
-              }
-
-              case 'VLESS_CDN':
-                titleText = 'DDFATHU-VLESS-CDN-NTLS';
-                finalLink = "vless://" + uuid + "@" + bug + ":" + selectedPort + "?encryption=none&type=ws&host=" + currentWorkerHost + "&path=" + encodeURIComponent(pathStr) + "&security=" + secMode + "#VLESS-CDN-" + bug;
-                break;
-              case 'TROJAN_CDN':
-                titleText = 'DDFATHU-TROJAN-CDN-NTLS';
-                finalLink = "trojan://" + uuid + "@" + bug + ":" + selectedPort + "?type=ws&host=" + currentWorkerHost + "&path=" + encodeURIComponent(pathStr) + "&security=" + secMode + "#Trojan-CDN-" + bug;
-                break;
-              case 'VMESS_CDN': {
-                titleText = 'DDFATHU-VMESS-CDN-NTLS';
-                const vmessJson = {
-                  v: "2",
-                  ps: "VMESS-CDN-" + bug,
-                  add: bug,
-                  port: selectedPort,
-                  id: uuid,
-                  aid: "0",
-                  scy: "zero",
-                  net: "ws",
-                  type: "none",
-                  host: currentWorkerHost,
-                  path: pathStr,
-                  tls: isNTLS ? "" : "tls",
-                  sni: "",
-                  alpn: ""
-                };
-                finalLink = "vmess://" + btoa(unescape(encodeURIComponent(JSON.stringify(vmessJson))));
-                break;
-              }
-            }
-
-            document.getElementById('result_title').innerText = titleText;
-            document.getElementById('out_result').innerText = finalLink;
-            document.getElementById('gen_results').style.display = 'block';
-          }
-
-          function copyText(id) {
-            const text = document.getElementById(id).innerText.trim();
-            if (!text) return;
-
-            if (navigator.clipboard && window.isSecureContext) {
-              navigator.clipboard.writeText(text).then(() => {
-                alert('✅ Config Berhasil Disalin!');
-              }).catch(() => {
-                fallbackCopy(text);
-              });
-            } else {
-              fallbackCopy(text);
-            }
-          }
-
-          function fallbackCopy(text) {
-            const textArea = document.createElement("textarea");
-            textArea.value = text;
-            textArea.style.position = "fixed";
-            textArea.style.left = "-999999px";
-            textArea.style.top = "-999999px";
-            document.body.appendChild(textArea);
-            textArea.focus();
-            textArea.select();
-            
-            try {
-              const successful = document.execCommand('copy');
-              if (successful) {
-                alert('✅ Config Berhasil Disalin!');
-              } else {
-                prompt('Gagal auto-copy, silakan salin manual:', text);
-              }
-            } catch (err) {
-              prompt('Gagal auto-copy, silakan salin manual:', text);
-            }
-            
-            document.body.removeChild(textArea);
-          }
-
-          async function saveDirectPayloadToKV(partialData) {
-            const statusDiv = document.getElementById('status');
-            statusDiv.className = 'status';
-            statusDiv.innerText = 'Menyimpan ke KV...';
-
-            const payload = { ...currentConfig, ...partialData };
-
-            try {
-              const res = await fetch('/api/save-config', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-              });
-              const result = await res.json();
-              if (res.ok && result.success) {
-                statusDiv.className = 'status success';
-                statusDiv.innerText = '✅ Berhasil Disimpan!';
-                setTimeout(() => location.reload(), 1000);
-              } else {
-                throw new Error(result.message || 'Gagal menyimpan');
-              }
-            } catch (err) {
-              statusDiv.className = 'status error';
-              statusDiv.innerText = '❌ Error: ' + err.message;
-            }
-          }
-
-          document.getElementById('configForm').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            
-            const dnsSelectVal = document.getElementById('dns_select').value;
-            let finalDnsType = 'DOH';
-            let finalDohUrl = document.getElementById('DOH_URL').value.trim();
-            let finalDnsAddr = document.getElementById('DNS_SERVER_ADDRESS').value.trim();
-            let finalDnsPort = document.getElementById('DNS_SERVER_PORT').value.trim();
-
-            if (dnsSelectVal === 'DEFAULT_SCRIPT') {
-              finalDnsType = DEFAULT_SCRIPT_DNS.type;
-              finalDohUrl = DEFAULT_SCRIPT_DNS.dohUrl;
-              finalDnsAddr = DEFAULT_SCRIPT_DNS.addr;
-              finalDnsPort = DEFAULT_SCRIPT_DNS.port;
-            } else if (dnsSelectVal !== 'CUSTOM') {
-              const item = currentConfig.DNS_HISTORY[parseInt(dnsSelectVal)];
-              finalDnsType = item.type;
-              if (item.type === 'DOH') finalDohUrl = item.dohUrl;
-              else { finalDnsAddr = item.addr; finalDnsPort = item.port; }
-            } else {
-              finalDnsType = document.getElementById('DNS_TYPE').value;
-            }
-
-            const relaySelectVal = document.getElementById('relay_select').value;
-            let finalRelayHost = document.getElementById('UDP_RELAY_HOST').value.trim();
-            let finalRelayPort = document.getElementById('UDP_RELAY_PORT').value.trim();
-
-            if (relaySelectVal === 'DEFAULT_SCRIPT') {
-              finalRelayHost = DEFAULT_SCRIPT_RELAY.host;
-              finalRelayPort = DEFAULT_SCRIPT_RELAY.port;
-            } else if (relaySelectVal !== 'CUSTOM') {
-              const item = currentConfig.RELAY_HISTORY[parseInt(relaySelectVal)];
-              finalRelayHost = item.host;
-              finalRelayPort = item.port;
-            }
-
-            const prxBankSelectVal = document.getElementById('prx_bank_select').value;
-            let finalPrxBankUrl = document.getElementById('PRX_BANK_URL').value.trim();
-
-            if (prxBankSelectVal === 'DEFAULT_SCRIPT') {
-              finalPrxBankUrl = DEFAULT_SCRIPT_PRX_BANK;
-            } else if (prxBankSelectVal !== 'CUSTOM') {
-              const item = currentConfig.PRX_BANK_HISTORY[parseInt(prxBankSelectVal)];
-              finalPrxBankUrl = item.url;
-            }
-
-            const kvPrxSelectVal = document.getElementById('kv_prx_select').value;
-            let finalKvPrxUrl = document.getElementById('KV_PRX_URL').value.trim();
-
-            if (kvPrxSelectVal === 'DEFAULT_SCRIPT') {
-              finalKvPrxUrl = DEFAULT_SCRIPT_KV_PRX;
-            } else if (kvPrxSelectVal !== 'CUSTOM') {
-              const item = currentConfig.KV_PRX_HISTORY[parseInt(kvPrxSelectVal)];
-              finalKvPrxUrl = item.url;
-            }
-
-            let updatedDnsHistory = [...(currentConfig.DNS_HISTORY || [])];
-            if (dnsSelectVal === 'CUSTOM') {
-              const newDnsEntry = finalDnsType === 'DOH' 
-                ? { type: 'DOH', label: 'DoH: ' + finalDohUrl, dohUrl: finalDohUrl }
-                : { type: 'UDP', label: 'UDP: ' + finalDnsAddr + ':' + finalDnsPort, addr: finalDnsAddr, port: finalDnsPort };
-              if (!updatedDnsHistory.some(h => JSON.stringify(h) === JSON.stringify(newDnsEntry))) {
-                updatedDnsHistory.push(newDnsEntry);
-              }
-            }
-
-            let updatedRelayHistory = [...(currentConfig.RELAY_HISTORY || [])];
-            if (relaySelectVal === 'CUSTOM') {
-              const newRelayEntry = { label: 'Relay: ' + finalRelayHost + ':' + finalRelayPort, host: finalRelayHost, port: finalRelayPort };
-              if (!updatedRelayHistory.some(h => JSON.stringify(h) === JSON.stringify(newRelayEntry))) {
-                updatedRelayHistory.push(newRelayEntry);
-              }
-            }
-
-            let updatedPrxBankHistory = [...(currentConfig.PRX_BANK_HISTORY || [])];
-            if (prxBankSelectVal === 'CUSTOM') {
-              const newBankEntry = { label: 'Bank: ' + finalPrxBankUrl, url: finalPrxBankUrl };
-              if (!updatedPrxBankHistory.some(h => h.url === finalPrxBankUrl)) {
-                updatedPrxBankHistory.push(newBankEntry);
-              }
-            }
-
-            let updatedKvPrxHistory = [...(currentConfig.KV_PRX_HISTORY || [])];
-            if (kvPrxSelectVal === 'CUSTOM') {
-              const newKvEntry = { label: 'JSON: ' + finalKvPrxUrl, url: finalKvPrxUrl };
-              if (!updatedKvPrxHistory.some(h => h.url === finalKvPrxUrl)) {
-                updatedKvPrxHistory.push(newKvEntry);
-              }
-            }
-
-            await saveDirectPayloadToKV({
-              ZERO_COPY_MODE: document.getElementById('ZERO_COPY_MODE')?.value || 'ON',
-              EARLY_FLUSH_MODE: document.getElementById('EARLY_FLUSH_MODE')?.value || 'ON',
-              STREAM_BUFFER_MODE: document.getElementById('STREAM_BUFFER_MODE')?.value || 'HIGH_THROUGHPUT',
-              TCP_OPTIMIZE_MODE: document.getElementById('TCP_OPTIMIZE_MODE')?.value || 'OFF',
-              RAW_KV_JSON_DATA: document.getElementById('RAW_KV_JSON_DATA')?.value?.trim() || '',
-              RAW_KV_TXT_DATA: document.getElementById('RAW_KV_TXT_DATA')?.value?.trim() || '',
-              DNS_TYPE: finalDnsType || 'DOH',
-              DOH_URL: finalDohUrl || 'https://cloudflare-dns.com/dns-query',
-              DNS_SERVER_ADDRESS: finalDnsAddr || '1.1.1.1',
-              DNS_SERVER_PORT: finalDnsPort || '53',
-              UDP_MODE: document.getElementById('UDP_MODE')?.value || 'RELAY',
-              UDP_RELAY_HOST: finalRelayHost || '',
-              UDP_RELAY_PORT: finalRelayPort || '7300',
-              REVERSE_PRX_TARGET: document.getElementById('REVERSE_PRX_TARGET')?.value?.trim() || '',
-              PRX_BANK_URL: finalPrxBankUrl || '',
-              KV_PRX_URL: finalKvPrxUrl || '',
-              DNS_HISTORY: updatedDnsHistory || [],
-              RELAY_HISTORY: updatedRelayHistory || [],
-              PRX_BANK_HISTORY: updatedPrxBankHistory || [],
-              KV_PRX_HISTORY: updatedKvPrxHistory || []
-            });
-          });
-        </script>
-      </body>
-      </html>
-      `;
-
-      if (url.pathname === "/ui" || url.pathname === "/ui/") {
-        return new Response(htmlContent, {
-          headers: { 
-            "Content-Type": "text/html; charset=utf-8",
-            "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
-            "Pragma": "no-cache",
-            "Expires": "0",
-            ...CORS_HEADER_OPTIONS
-          },
-        });
-      }
-
-      const targetReversePrx = currentConfig.REVERSE_PRX_TARGET;
-
-      if (url.pathname === "/") {
-        if (!targetReversePrx || targetReversePrx === "example.com" || targetReversePrx.trim() === "") {
-          return new Response(htmlContent, {
-            headers: { 
-              "Content-Type": "text/html; charset=utf-8",
-              "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
-              "Pragma": "no-cache",
-              "Expires": "0",
-              ...CORS_HEADER_OPTIONS
-            },
-          });
-        }
-      }
-
-      if (url.pathname === "/api/save-config" && request.method === "POST") {
-        if (!env || !env.CONFIG_KV) {
-          return new Response(
-            JSON.stringify({ success: false, message: "Binding CONFIG_KV belum diset di Cloudflare Worker!" }),
-            { status: 400, headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" } }
-          );
-        }
-
-        const body = await request.json();
-
-        let oldConfig = {};
-        try {
-          const stored = await env.CONFIG_KV.get("APP_CONFIG", { type: "json" });
-          if (stored) oldConfig = stored;
-        } catch (e) {}
-
-        const mergedConfig = { ...DEFAULT_CONFIG, ...oldConfig, ...body };
-        await env.CONFIG_KV.put("APP_CONFIG", JSON.stringify(mergedConfig));
-
-        return new Response(
-          JSON.stringify({ success: true, message: "Pengaturan berhasil disimpan ke KV." }),
-          { status: 200, headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" } }
-        );
-      }
+      applyHost(request.headers.get("Host"), env);
+      rebuildConstants();
 
       const upgradeHeader = request.headers.get("Upgrade");
 
-      if (upgradeHeader === "websocket") {
-        const rawPath = decodeURIComponent(url.pathname); 
-        const cleanPath = rawPath.replace(/^\//, "");
+      if (apiKey && apiEmail && accountID && zoneID) isApiReady = true;
 
-        if (cleanPath.toUpperCase() === "SEMUA") {
-          prxIP = await getBestInMemoryProxy(currentConfig);
-          return await websocketHandler(request, currentConfig);
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: CORS_HEADER_OPTIONS });
+      }
+
+      if (url.pathname.startsWith("/check")) {
+        const targetRaw = url.searchParams.get("target") || "";
+        const [ip, port] = targetRaw.split(":");
+        if (!ip) {
+          return new Response(JSON.stringify({ proxyip: false, error: "missing target" }), {
+            status: 400,
+            headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" },
+          });
         }
+        const result = await checkProxyHealth(ip, port || "443");
+        return new Response(JSON.stringify(result), {
+          status: 200,
+          headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" },
+        });
+      }
 
-        // Support ip:port atau ip:port@user:pass
-        const proxyAuthMatch = cleanPath.match(/^([a-zA-Z0-9.-]+:\d+(@[a-zA-Z0-9._~%!$&'()*+,;=-]+:[a-zA-Z0-9._~%!$&'()*+,;=-]+)?)$/);
-        if (proxyAuthMatch) {
-          prxIP = proxyAuthMatch[1];
-          return await websocketHandler(request, currentConfig);
-        }
+      // ---- /api/v1/myip ----
+      if (url.pathname === "/api/v1/myip" || url.pathname === "/api/v1/myip/") {
+        try {
+          const clientIP =
+            request.headers.get("cf-connecting-ip") ||
+            request.headers.get("cf-connecting-ipv6") ||
+            request.headers.get("x-real-ip") ||
+            request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+            "unknown";
 
-        const prxMatch = rawPath.match(/^\/(.+[:=-]\d+(@.+:.+)?)$/);
-        if (prxMatch) {
-          prxIP = prxMatch[1];
-          return await websocketHandler(request, currentConfig);
-        }
+          const cf = request.cf || {};
 
-        if (/^[A-Z0-9_-]+$/.test(cleanPath)) {
-          const prxKeys = cleanPath.split(",");
-          const prxKey = prxKeys[Math.floor(Math.random() * prxKeys.length)];
-          
-          let selectedIp = "";
+          let geo = {
+            country: cf.country || null,
+            city: cf.city || null,
+            region: cf.region || null,
+            asOrganization: cf.asOrganization || null,
+            asn: cf.asn || null,
+            colo: cf.colo || request.headers.get("cf-ray")?.split("-")[1] || null,
+          };
 
-          if (currentConfig.CUSTOM_PRX_LIST && currentConfig.CUSTOM_PRX_LIST.length > 0) {
-            const matchedCustom = currentConfig.CUSTOM_PRX_LIST.find(
-              p => p.org.toUpperCase() === prxKey || p.country.toUpperCase() === prxKey
-            );
-            if (matchedCustom) {
-              selectedIp = `${matchedCustom.prxIP}:${matchedCustom.prxPort}`;
+          if (!geo.country || !geo.asOrganization) {
+            try {
+              const geoRes = await fetch(`https://ipapi.co/${clientIP}/json/`, {
+                headers: { "User-Agent": "cf-worker" },
+              });
+              if (geoRes.ok) {
+                const g = await geoRes.json();
+                geo.country = geo.country || g.country_name || g.country || null;
+                geo.city = geo.city || g.city || null;
+                geo.region = geo.region || g.region || null;
+                geo.asOrganization = geo.asOrganization || g.org || null;
+                geo.asn = geo.asn || g.asn || null;
+              }
+            } catch (e) {
+              console.error("geoip fallback failed:", e.message);
             }
           }
 
-          if (!selectedIp) {
-            const kvPrx = await getKVPrxList(currentConfig);
-            if (kvPrx[prxKey] && kvPrx[prxKey].length > 0) {
-              selectedIp = kvPrx[prxKey][Math.floor(Math.random() * kvPrx[prxKey].length)];
-            } else {
-              selectedIp = await getBestKvJsonProxyInternal(kvPrx);
-            }
-          }
-
-          prxIP = selectedIp;
-          return await websocketHandler(request, currentConfig);
-        }
-
-        if (/[a-z]/.test(cleanPath)) {
-          prxIP = await getBestSgProxyInternal(currentConfig);
-          return await websocketHandler(request, currentConfig);
+          return new Response(
+            JSON.stringify({ ip: clientIP, ...geo }),
+            { headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" } }
+          );
+        } catch (e) {
+          return new Response(JSON.stringify({ ip: "unknown", error: e.message }), {
+            status: 500,
+            headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" },
+          });
         }
       }
 
-      if (url.pathname.startsWith("/sub")) {
-        return Response.redirect(SUB_PAGE_URL + `?host=${APP_DOMAIN}`, 301);
-      } else if (url.pathname.startsWith("/check")) {
-        const target = url.searchParams.get("target").split(":");
-        const result = await checkPrxHealth(target[0], target[1] || "443");
+      // ---- PROXY CLIENT ROUTING ----
+      if (upgradeHeader === "websocket") {
+        const path = url.pathname;
 
-        return new Response(JSON.stringify(result), {
-          status: 200,
-          headers: {
-            ...CORS_HEADER_OPTIONS,
-            "Content-Type": "application/json",
-          },
+        const proxyListMatch = path.match(/^\/PROXYLIST\/([A-Z]{2}(,[A-Z]{2})*)$/i);
+        if (proxyListMatch) {
+          const countryCodes = proxyListMatch[1].toUpperCase().split(",");
+          const proxies = await getProxyList(env.PROXY_BANK_URL);
+          const grouped = proxies.reduce((acc, proxy) => {
+            if (countryCodes.includes(proxy.country)) {
+              if (!acc[proxy.country]) acc[proxy.country] = [];
+              acc[proxy.country].push(proxy);
+            }
+            return acc;
+          }, {});
+          const selectedProxies = countryCodes
+            .map((code) => {
+              const list = grouped[code];
+              if (list && list.length > 0) return list[Math.floor(Math.random() * list.length)];
+              return null;
+            })
+            .filter(Boolean);
+          if (selectedProxies.length === 0) {
+            return new Response(`No proxies available for requested countries: ${countryCodes.join(",")}`, { status: 404 });
+          }
+          const randomProxy = selectedProxies[Math.floor(Math.random() * selectedProxies.length)];
+          proxyIP = `${randomProxy.proxyIP}:${randomProxy.proxyPort}`;
+          console.log(`Selected Proxy (/PROXYLIST): ${proxyIP}`);
+          return await websocketHandler(request);
+        }
+
+        const allMatch = path.match(/^\/ALL(\d+)?$/i);
+        if (allMatch) {
+          const index = allMatch[1] ? parseInt(allMatch[1], 10) - 1 : null;
+          const proxies = await getProxyList(env.PROXY_BANK_URL);
+          let selectedProxies;
+          if (index === null) {
+            selectedProxies = proxies;
+          } else {
+            const grouped = proxies.reduce((acc, proxy) => {
+              if (!acc[proxy.country]) acc[proxy.country] = [];
+              acc[proxy.country].push(proxy);
+              return acc;
+            }, {});
+            selectedProxies = [];
+            for (const country in grouped) {
+              const list = grouped[country];
+              if (index < list.length) selectedProxies.push(list[index]);
+            }
+          }
+          if (selectedProxies.length === 0) {
+            return new Response(`No proxies available for /ALL${index !== null ? index + 1 : ""}`, { status: 404 });
+          }
+          const randomProxy = selectedProxies[Math.floor(Math.random() * selectedProxies.length)];
+          proxyIP = `${randomProxy.proxyIP}:${randomProxy.proxyPort}`;
+          console.log(`Selected Proxy (/ALL): ${proxyIP}`);
+          return await websocketHandler(request);
+        }
+
+        const putarMatch = path.match(/^\/PUTAR(\d+)?$/i);
+        if (putarMatch) {
+          const count = putarMatch[1] ? parseInt(putarMatch[1], 10) : 1;
+          const proxies = await getProxyList(env.PROXY_BANK_URL);
+          const grouped = proxies.reduce((acc, proxy) => {
+            if (!acc[proxy.country]) acc[proxy.country] = [];
+            acc[proxy.country].push(proxy);
+            return acc;
+          }, {});
+          const countries = Object.keys(grouped);
+          if (countries.length === 0) {
+            return new Response(`No proxies available for /PUTAR${count > 1 ? count : ""}`, { status: 404 });
+          }
+          const shuffledCountries = countries.sort(() => Math.random() - 0.5);
+          const selectedCountries = shuffledCountries.slice(0, count);
+          const selectedProxies = selectedCountries.map((country) => {
+            const list = grouped[country];
+            return list[Math.floor(Math.random() * list.length)];
+          });
+          const randomProxy = selectedProxies[Math.floor(Math.random() * selectedProxies.length)];
+          proxyIP = `${randomProxy.proxyIP}:${randomProxy.proxyPort}`;
+          console.log(`Selected Proxy (/PUTAR${count}): ${proxyIP}`);
+          return await websocketHandler(request);
+        }
+
+        const regionMap = {
+          ASIA: ["ID", "SG", "MY", "PH", "TH", "VN", "JP", "KR", "CN", "HK", "TW"],
+          SOUTHASIA: ["IN", "BD", "PK", "LK", "NP", "AF", "BT", "MV"],
+          CENTRALASIA: ["KZ", "UZ", "TM", "KG", "TJ"],
+          NORTHASIA: ["RU"],
+          MIDDLEEAST: ["AE", "SA", "IR", "IQ", "JO", "IL", "YE", "SY", "OM", "KW", "QA", "BH", "LB"],
+          CIS: ["RU", "UA", "BY", "KZ", "UZ", "AM", "GE", "MD", "TJ", "KG", "TM", "AZ"],
+          WESTEUROPE: ["FR", "DE", "NL", "BE", "AT", "CH", "IE", "LU", "MC"],
+          EASTEUROPE: ["PL", "CZ", "SK", "HU", "RO", "BG", "MD", "UA", "BY"],
+          NORTHEUROPE: ["SE", "FI", "NO", "DK", "EE", "LV", "LT", "IS"],
+          SOUTHEUROPE: ["IT", "ES", "PT", "GR", "HR", "SI", "MT", "AL", "BA", "RS", "ME", "MK"],
+          EUROPE: ["FR", "DE", "NL", "BE", "AT", "CH", "IE", "LU", "MC", "PL", "CZ", "SK", "HU", "RO", "BG", "MD", "UA", "BY", "SE", "FI", "NO", "DK", "EE", "LV", "LT", "IS", "IT", "ES", "PT", "GR", "HR", "SI", "MT", "AL", "BA", "RS", "ME", "MK"],
+          AFRICA: ["ZA", "NG", "EG", "MA", "KE", "DZ", "TN", "GH", "CI", "SN", "ET"],
+          NORTHAMERICA: ["US", "CA", "MX"],
+          SOUTHAMERICA: ["BR", "AR", "CL", "CO", "PE", "VE", "EC", "UY", "PY", "BO"],
+          LATAM: ["MX", "BR", "AR", "CL", "CO", "PE", "VE", "EC", "UY", "PY", "BO", "CR", "GT", "PA", "DO", "HN", "NI", "SV"],
+          AMERICA: ["US", "CA", "MX", "BR", "AR", "CL", "CO", "PE", "VE", "EC"],
+          OCEANIA: ["AU", "NZ", "PG", "FJ"],
+          GLOBAL: [],
+        };
+
+        const regionMatch = path.match(/^\/([A-Z]+)(\d+)?$/i);
+        if (regionMatch && regionMap[regionMatch[1].toUpperCase()]) {
+          const regionKey = regionMatch[1].toUpperCase();
+          const index = regionMatch[2] ? parseInt(regionMatch[2], 10) - 1 : null;
+          const countries = regionMap[regionKey];
+          const proxies = await getProxyList(env.PROXY_BANK_URL);
+          const filteredProxies = regionKey === "GLOBAL" ? proxies : proxies.filter((p) => countries.includes(p.country));
+          if (filteredProxies.length === 0) {
+            return new Response(`No proxies available for region: ${regionKey}`, { status: 404 });
+          }
+          let selectedProxy;
+          if (index === null) {
+            selectedProxy = filteredProxies[Math.floor(Math.random() * filteredProxies.length)];
+          } else if (index < 0 || index >= filteredProxies.length) {
+            return new Response(`Index ${index + 1} out of bounds.`, { status: 400 });
+          } else {
+            selectedProxy = filteredProxies[index];
+          }
+          proxyIP = `${selectedProxy.proxyIP}:${selectedProxy.proxyPort}`;
+          console.log(`Selected Proxy (/${regionKey}${index !== null ? index + 1 : ""}): ${proxyIP}`);
+          return await websocketHandler(request);
+        }
+
+        const pathMatch = path.match(/^\/([A-Z]{2})(\d+)?$/);
+        if (pathMatch) {
+          const countryCode = pathMatch[1];
+          const index = pathMatch[2] ? parseInt(pathMatch[2], 10) - 1 : null;
+          const proxies = await getProxyList(env.PROXY_BANK_URL);
+          const filteredProxies = proxies.filter((proxy) => proxy.country === countryCode);
+          if (filteredProxies.length === 0) {
+            return new Response(`No proxies available for country: ${countryCode}`, { status: 404 });
+          }
+          let selectedProxy;
+          if (index === null) {
+            selectedProxy = filteredProxies[0];
+          } else if (index < 0 || index >= filteredProxies.length) {
+            return new Response(`Index ${index + 1} out of bounds.`, { status: 400 });
+          } else {
+            selectedProxy = filteredProxies[index];
+          }
+          proxyIP = `${selectedProxy.proxyIP}:${selectedProxy.proxyPort}`;
+          console.log(`Selected Proxy (/CC): ${proxyIP}`);
+          return await websocketHandler(request);
+        }
+
+        const ipPortMatch = path.match(/^\/(.+[:=-]\d+)$/);
+        if (ipPortMatch) {
+          proxyIP = ipPortMatch[1].replace(/[=:-]/, ":");
+          console.log(`Direct Proxy IP: ${proxyIP}`);
+          return await websocketHandler(request);
+        }
+      }
+
+      // ---- /sub ----
+      if (url.pathname.startsWith("/sub")) {
+        const page = url.pathname.match(/^\/sub\/(\d+)$/);
+        const pageIndex = parseInt(page ? page[1] : "0");
+        // FIX #3: Pakai Host header asli (bukan APP_DOMAIN)
+        const hostname = getActualHost(request);
+        const countrySelect = url.searchParams.get("cc")?.split(",");
+        const proxyBankUrl = url.searchParams.get("proxy-list") || env.PROXY_BANK_URL;
+        let proxyList = (await getProxyList(proxyBankUrl)).filter((proxy) => {
+          if (countrySelect) return countrySelect.includes(proxy.country);
+          return true;
         });
-      } else if (url.pathname.startsWith("/api/v1")) {
+        const result = getAllConfig(request, hostname, proxyList, pageIndex);
+        return new Response(result, {
+          status: 200,
+          headers: { "Content-Type": "text/html;charset=utf-8" },
+        });
+      }
+
+      // ---- /api/v1 (selain myip) ----
+      if (url.pathname.startsWith("/api/v1")) {
         const apiPath = url.pathname.replace("/api/v1", "");
 
-        if (apiPath.startsWith("/sub")) {
+        if (apiPath.startsWith("/domains")) {
+          if (!isApiReady) return new Response("Api not ready", { status: 500 });
+          const wildcardApiPath = apiPath.replace("/domains", "");
+          const cloudflareApi = new CloudflareApi(serviceName, rootDomain);
+          if (wildcardApiPath == "/get") {
+            const domains = await cloudflareApi.getDomainList();
+            return new Response(JSON.stringify(domains), { headers: { ...CORS_HEADER_OPTIONS } });
+          } else if (wildcardApiPath == "/put") {
+            const domain = url.searchParams.get("domain");
+            const register = await cloudflareApi.registerDomain(domain);
+            return new Response(register.toString(), { status: register, headers: { ...CORS_HEADER_OPTIONS } });
+          }
+        } else if (apiPath.startsWith("/sub")) {
           const filterCC = url.searchParams.get("cc")?.split(",") || [];
           const filterPort = url.searchParams.get("port")?.split(",") || PORTS;
           const filterVPN = url.searchParams.get("vpn")?.split(",") || PROTOCOLS;
           const filterLimit = parseInt(url.searchParams.get("limit")) || 10;
           const filterFormat = url.searchParams.get("format") || "raw";
-          const fillerDomain = url.searchParams.get("domain") || APP_DOMAIN;
-
-          const prxList = await getPrxList(currentConfig)
-            .then((prxs) => {
-              if (filterCC.length) {
-                return prxs.filter((prx) => filterCC.includes(prx.country));
-              }
-              return prxs;
+          // FIX #4: Pakai Host header asli (bukan APP_DOMAIN)
+          const actualHost = getActualHost(request);
+          const fillerDomain = url.searchParams.get("domain") || actualHost;
+          const proxyBankUrl = url.searchParams.get("proxy-list") || env.PROXY_BANK_URL;
+          const proxyList = await getProxyList(proxyBankUrl)
+            .then((proxies) => {
+              if (filterCC.length) return proxies.filter((proxy) => filterCC.includes(proxy.country));
+              return proxies;
             })
-            .then((prxs) => {
-              shuffleArray(prxs);
-              return prxs;
+            .then((proxies) => {
+              shuffleArray(proxies);
+              return proxies;
             });
 
           const uuid = crypto.randomUUID();
           const result = [];
-          for (const prx of prxList) {
-            const uri = new URL(`${atob(horse)}://${fillerDomain}`);
+          for (const proxy of proxyList) {
+            const uri = new URL(`${reverse("najort")}://${fillerDomain}`);
             uri.searchParams.set("encryption", "none");
             uri.searchParams.set("type", "ws");
-            uri.searchParams.set("host", APP_DOMAIN);
-
+            // FIX #5: host & sni pakai actualHost (Host header asli)
+            uri.searchParams.set("host", actualHost);
             for (const port of filterPort) {
               for (const protocol of filterVPN) {
                 if (result.length >= filterLimit) break;
-
                 uri.protocol = protocol;
                 uri.port = port.toString();
                 if (protocol == "ss") {
                   uri.username = btoa(`none:${uuid}`);
                   uri.searchParams.set(
                     "plugin",
-                    `${atob(v2)}-plugin${port == 80 ? "" : ";tls"};mux=0;mode=websocket;path=/${prx.prxIP}-${
-                      prx.prxPort
-                    };host=${APP_DOMAIN}`,
+                    `v2ray-plugin${port == 80 ? "" : ";tls"};mux=0;mode=websocket;path=/${proxy.proxyIP}-${proxy.proxyPort};host=${actualHost}`
                   );
                 } else {
                   uri.username = uuid;
                 }
-
                 uri.searchParams.set("security", port == 443 ? "tls" : "none");
-                uri.searchParams.set("sni", port == 80 && protocol == atob(neko) ? "" : APP_DOMAIN);
-                uri.searchParams.set("path", `/${prx.prxIP}-${prx.prxPort}`);
-
-                uri.hash = `${result.length + 1} ${getFlagEmoji(prx.country)} ${prx.org} WS ${
-                  port == 443 ? "TLS" : "NTLS"
-                } [${serviceName}]`;
+                uri.searchParams.set("sni", port == 80 && protocol == reverse("sselv") ? "" : actualHost);
+                uri.searchParams.set("path", `/${proxy.proxyIP}-${proxy.proxyPort}`);
+                uri.hash = `${result.length + 1} ${getFlagEmoji(proxy.country)} ${proxy.org} WS ${port == 443 ? "TLS" : "NTLS"} [${serviceName}]`;
                 result.push(uri.toString());
               }
             }
@@ -1539,185 +561,122 @@ export default {
             case "raw":
               finalResult = result.join("\n");
               break;
-            case atob(v2):
+            case "v2ray":
               finalResult = btoa(result.join("\n"));
               break;
-            case atob(neko):
+            case "clash":
             case "sfa":
-            case "bfr":
+            case "bfr": {
               const res = await fetch(CONVERTER_URL, {
                 method: "POST",
-                body: JSON.stringify({
-                  url: result.join(","),
-                  format: filterFormat,
-                  template: "cf",
-                }),
+                body: JSON.stringify({ url: result.join(","), format: filterFormat, template: "cf" }),
               });
               if (res.status == 200) {
                 finalResult = await res.text();
               } else {
-                return new Response(res.statusText, {
-                  status: res.status,
-                  headers: {
-                    ...CORS_HEADER_OPTIONS,
-                  },
-                });
+                return new Response(res.statusText, { status: res.status, headers: { ...CORS_HEADER_OPTIONS } });
               }
               break;
+            }
           }
-
-          return new Response(finalResult, {
-            status: 200,
-            headers: {
-              ...CORS_HEADER_OPTIONS,
-            },
-          });
-        } else if (apiPath.startsWith("/myip")) {
-          return new Response(
-            JSON.stringify({
-              ip:
-                request.headers.get("cf-connecting-ipv6") ||
-                request.headers.get("cf-connecting-ip") ||
-                request.headers.get("x-real-ip"),
-              colo: request.headers.get("cf-ray")?.split("-")[1],
-              ...request.cf,
-            }),
-            {
-              headers: {
-                ...CORS_HEADER_OPTIONS,
-              },
-            },
-          );
+          return new Response(finalResult, { status: 200, headers: { ...CORS_HEADER_OPTIONS } });
         }
       }
 
-      return await reverseWeb(request, targetReversePrx);
+      // ---- FALLBACK ----
+      try {
+        const targetReverseProxy = env.REVERSE_PROXY_TARGET || "example.com";
+        return await reverseProxy(request, targetReverseProxy);
+      } catch (e) {
+        return new Response(`Proxy fallback error: ${e.message}`, {
+          status: 502,
+          headers: { ...CORS_HEADER_OPTIONS },
+        });
+      }
     } catch (err) {
       return new Response(`An error occurred: ${err.toString()}`, {
         status: 500,
-        headers: {
-          ...CORS_HEADER_OPTIONS,
-        },
+        headers: { ...CORS_HEADER_OPTIONS },
       });
     }
   },
 };
 
-async function websocketHandler(request, config) {
+// ============================================================
+// WEBSOCKET HANDLER
+// ============================================================
+async function websocketHandler(request) {
   const webSocketPair = new WebSocketPair();
   const [client, webSocket] = Object.values(webSocketPair);
-
   webSocket.accept();
 
   let addressLog = "";
   let portLog = "";
-  const log = (info, event) => {
-    console.log(`[${addressLog}:${portLog}] ${info}`, event || "");
-  };
+  const log = (info, event) => console.log(`[${addressLog}:${portLog}] ${info}`, event || "");
   const earlyDataHeader = request.headers.get("sec-websocket-protocol") || "";
 
   const readableWebSocketStream = makeReadableWebSocketStream(webSocket, earlyDataHeader, log);
 
-  let remoteSocketWrapper = {
-    value: null,
-  };
+  let remoteSocketWrapper = { value: null };
   let isDNS = false;
 
   readableWebSocketStream
     .pipeTo(
       new WritableStream({
         async write(chunk, controller) {
-          if (isDNS) {
-            if (config.DNS_TYPE === "DOH") {
-              return handleDoHOutbound(config.DOH_URL, chunk, webSocket, null, log);
+          try {
+            if (isDNS) {
+              return handleUDPOutbound(DNS_SERVER_ADDRESS, DNS_SERVER_PORT, chunk, webSocket, null, log);
             }
-            return handleUDPOutbound(
-              config.DNS_SERVER_ADDRESS,
-              config.DNS_SERVER_PORT,
-              chunk,
-              webSocket,
-              null,
-              log,
-              config
-            );
-          }
+            if (remoteSocketWrapper.value) {
+              const writer = remoteSocketWrapper.value.writable.getWriter();
+              await writer.write(chunk);
+              writer.releaseLock();
+              return;
+            }
+            const protocol = await protocolSniffer(chunk);
+            let protocolHeader;
+            if (protocol === reverse("najorT")) protocolHeader = parseNajortHeader(chunk);
+            else if (protocol === reverse("SSELV")) protocolHeader = parseSselvHeader(chunk);
+            else if (protocol === reverse("skcoswodahS")) protocolHeader = parseSsHeader(chunk);
+            else throw new Error("Unknown Protocol!");
 
-          if (remoteSocketWrapper.value) {
-            const writer = remoteSocketWrapper.value.writable.getWriter();
-            await writer.write(chunk);
-            writer.releaseLock();
-            return;
-          }
+            addressLog = protocolHeader.addressRemote;
+            portLog = `${protocolHeader.portRemote} -> ${protocolHeader.isUDP ? "UDP" : "TCP"}`;
 
-          const protocol = await protocolSniffer(chunk);
-          let protocolHeader;
+            if (protocolHeader.hasError) throw new Error(protocolHeader.message);
 
-          if (protocol === atob(horse)) {
-            protocolHeader = readHorseHeader(chunk);
-          } else if (protocol === atob(flash)) {
-            protocolHeader = await readStreamHeader(chunk);
-          } else if (protocol === atob(neko)) {
-            protocolHeader = readNekoHeader(chunk);
-          } else if (protocol === "ss") {
-            protocolHeader = readSsHeader(chunk);
-          } else {
-            throw new Error("Unknown Protocol!");
-          }
+            if (protocolHeader.isUDP) {
+              if (protocolHeader.portRemote === 53) isDNS = true;
+              else throw new Error("UDP only support for DNS port 53");
+            }
 
-          addressLog = protocolHeader.addressRemote;
-          portLog = `${protocolHeader.portRemote} -> ${protocolHeader.isUDP ? "UDP" : "TCP"}`;
-
-          if (protocolHeader.hasError) {
-            throw new Error(protocolHeader.message);
-          }
-
-          let responseHeader = protocolHeader.version;
-          if (protocol === atob(flash) && protocolHeader.needsResponse) {
-            responseHeader = await generateStreamResponseHeader(
-              protocolHeader.responseOptions,
-              protocolHeader.encKey,
-              protocolHeader.encIv,
-            );
-          }
-
-          if (protocolHeader.isUDP) {
-            if (protocolHeader.portRemote === 53) {
-              isDNS = true;
-              if (config.DNS_TYPE === "DOH") {
-                return handleDoHOutbound(config.DOH_URL, chunk, webSocket, responseHeader, log);
-              }
+            if (isDNS) {
               return handleUDPOutbound(
-                config.DNS_SERVER_ADDRESS,
-                config.DNS_SERVER_PORT,
+                DNS_SERVER_ADDRESS,
+                DNS_SERVER_PORT,
                 chunk,
                 webSocket,
-                responseHeader,
-                log,
-                config
+                protocolHeader.version,
+                log
               );
             }
 
-            return handleUDPOutbound(
+            await handleTCPOutBound(
+              remoteSocketWrapper,
               protocolHeader.addressRemote,
               protocolHeader.portRemote,
-              chunk,
+              protocolHeader.rawClientData,
               webSocket,
-              responseHeader,
-              log,
-              config
+              protocolHeader.version,
+              log
             );
+          } catch (err) {
+            log("write() error", err.message);
+            try {
+              webSocket.close(1011, String(err.message || "internal error").slice(0, 123));
+            } catch {}
           }
-
-          handleTCPOutBound(
-            remoteSocketWrapper,
-            protocolHeader.addressRemote,
-            protocolHeader.portRemote,
-            protocolHeader.rawClientData,
-            webSocket,
-            responseHeader,
-            log,
-            config,
-          );
         },
         close() {
           log(`readableWebSocketStream is close`);
@@ -1725,10 +684,11 @@ async function websocketHandler(request, config) {
         abort(reason) {
           log(`readableWebSocketStream is abort`, JSON.stringify(reason));
         },
-      }),
+      })
     )
     .catch((err) => {
-      log("readableWebSocketStream pipeTo error", err);
+      log("readableWebSocketStream pipeTo error", err.message);
+      safeCloseWebSocket(webSocket);
     });
 
   return new Response(null, {
@@ -1737,182 +697,33 @@ async function websocketHandler(request, config) {
   });
 }
 
+// ============================================================
+// PROTOCOL SNIFFER + PARSERS
+// ============================================================
 async function protocolSniffer(buffer) {
   if (buffer.byteLength >= 62) {
-    const horseDelimiter = new Uint8Array(buffer.slice(56, 60));
-    if (horseDelimiter[0] === 0x0d && horseDelimiter[1] === 0x0a) {
-      if (horseDelimiter[2] === 0x01 || horseDelimiter[2] === 0x03 || horseDelimiter[2] === 0x7f) {
-        if (horseDelimiter[3] === 0x01 || horseDelimiter[3] === 0x03 || horseDelimiter[3] === 0x04) {
-          return atob(horse);
+    const najortDelimiter = new Uint8Array(buffer.slice(56, 60));
+    if (najortDelimiter[0] === 0x0d && najortDelimiter[1] === 0x0a) {
+      if (najortDelimiter[2] === 0x01 || najortDelimiter[2] === 0x03 || najortDelimiter[2] === 0x7f) {
+        if (najortDelimiter[3] === 0x01 || najortDelimiter[3] === 0x03 || najortDelimiter[3] === 0x04) {
+          return reverse("najorT");
         }
       }
     }
   }
-
-  if (buffer.byteLength >= 18) {
-    const version = new Uint8Array(buffer.slice(0, 1))[0];
-    if (version === 0) {
-      const protocolUuid = new Uint8Array(buffer.slice(1, 17));
-      if (arrayBufferToHex(protocolUuid).match(/^[0-9a-f]{8}[0-9a-f]{4}4[0-9a-f]{3}[89ab][0-9a-f]{3}[0-9a-f]{12}$/i)) {
-        return atob(neko);
-      }
-    }
+  const sselvDelimiter = new Uint8Array(buffer.slice(1, 17));
+  if (arrayBufferToHex(sselvDelimiter).match(/^[0-9a-f]{8}[0-9a-f]{4}4[0-9a-f]{3}[89ab][0-9a-f]{3}[0-9a-f]{12}$/i)) {
+    return reverse("SSELV");
   }
-
-  if (buffer.byteLength >= 42) {
-    const firstByte = new Uint8Array(buffer.slice(0, 1))[0];
-    if (firstByte === 0x01 || firstByte === 0x03 || firstByte === 0x04) {
-      return "ss";
-    }
-    return atob(flash);
-  }
-
-  return "ss";
+  return reverse("skcoswodahS");
 }
 
-async function generateStreamResponseHeader(responseOptions, encKey, encIv) {
-  try {
-    const key = (await sha256(encKey)).slice(0, 16);
-    const lengthKey = (await kdf(key, [SALT_B1])).slice(0, 16);
-    const lengthIv = (await kdf(key, [SALT_B2])).slice(0, 12);
-
-    const lengthData = new Uint8Array([0, 4]);
-    const encryptedLength = await aesGcmEncrypt(lengthKey, lengthIv, lengthData, new Uint8Array(0));
-
-    const headerPayload = new Uint8Array([responseOptions[0], 0x00, 0x00, 0x00]);
-    const payloadKey = (await kdf(key, [SALT_B3])).slice(0, 16);
-    const payloadIv = (await kdf(key, [SALT_B4])).slice(0, 12);
-
-    const encryptedPayload = await aesGcmEncrypt(payloadKey, payloadIv, headerPayload, new Uint8Array(0));
-
-    const response = new Uint8Array(encryptedLength.length + encryptedPayload.length);
-    response.set(encryptedLength, 0);
-    response.set(encryptedPayload, encryptedLength.length);
-
-    return response;
-  } catch (e) {
-    console.error("VMess Response Header Error:", e);
-    return new Uint8Array(0);
-  }
-}
-
-async function readStreamHeader(buffer) {
-  try {
-    const uuidString = "00000000-0000-0000-0000-000000000000";
-    const uuidBytes = new Uint8Array(
-      uuidString
-        .replace(/-/g, "")
-        .match(/.{1,2}/g)
-        .map((byte) => parseInt(byte, 16)),
-    );
-
-    const authKey = await md5(
-      uuidBytes,
-      new TextEncoder().encode(atob("YzQ4NjE5ZmUtOGYwMi00OWUwLWI5ZTktZWRmNzYzZTE3ZTIx")),
-    );
-
-    const authId = new Uint8Array(buffer.slice(0, 16));
-    const encryptedLength = new Uint8Array(buffer.slice(16, 34));
-    const nonce = new Uint8Array(buffer.slice(34, 42));
-
-    const lengthKey = (await kdf(authKey, [SALT_A1, authId, nonce])).slice(0, 16);
-    const lengthIv = (await kdf(authKey, [SALT_A2, authId, nonce])).slice(0, 12);
-
-    const lengthBytes = await aesGcmDecrypt(lengthKey, lengthIv, encryptedLength, authId);
-    const headerLength = (lengthBytes[0] << 8) | lengthBytes[1];
-
-    const encryptedHeader = new Uint8Array(buffer.slice(42, 42 + headerLength + 16));
-
-    const payloadKey = (await kdf(authKey, [SALT_A3, authId, nonce])).slice(0, 16);
-    const payloadIv = (await kdf(authKey, [SALT_A4, authId, nonce])).slice(0, 12);
-
-    const headerPayload = await aesGcmDecrypt(payloadKey, payloadIv, encryptedHeader, authId);
-
-    const view = new DataView(headerPayload.buffer);
-    let offset = 0;
-
-    const version = view.getUint8(offset);
-    offset += 1;
-    if (version !== 1) {
-      return { hasError: true, message: `Invalid protocol version: ${version}` };
-    }
-
-    const encIv = new Uint8Array(headerPayload.slice(offset, offset + 16));
-    offset += 16;
-
-    const encKey = new Uint8Array(headerPayload.slice(offset, offset + 16));
-    offset += 16;
-
-    const options = new Uint8Array(headerPayload.slice(offset, offset + 4));
-    offset += 4;
-
-    const cmd = view.getUint8(offset);
-    offset += 1;
-    const isUDP = cmd !== 0x01;
-
-    const portRemote = view.getUint16(offset, false);
-    offset += 2;
-
-    const addressType = view.getUint8(offset);
-    offset += 1;
-    let addressRemote = "";
-
-    switch (addressType) {
-      case 1:
-        addressRemote = `${view.getUint8(offset)}.${view.getUint8(offset + 1)}.${view.getUint8(offset + 2)}.${view.getUint8(offset + 3)}`;
-        offset += 4;
-        break;
-      case 2:
-      case 3:
-        const domainLength = view.getUint8(offset);
-        offset += 1;
-        addressRemote = new TextDecoder().decode(headerPayload.slice(offset, offset + domainLength));
-        offset += domainLength;
-        break;
-      case 4:
-        const ipv6Parts = [];
-        for (let i = 0; i < 8; i++) {
-          ipv6Parts.push(view.getUint16(offset + i * 2, false).toString(16));
-        }
-        addressRemote = ipv6Parts.join(":");
-        offset += 16;
-        break;
-      default:
-        return { hasError: true, message: `Invalid address type: ${addressType}` };
-    }
-
-    const rawDataIndex = 42 + headerLength + 16;
-
-    return {
-      hasError: false,
-      addressRemote,
-      addressType,
-      portRemote,
-      rawDataIndex,
-      rawClientData: buffer.slice(rawDataIndex),
-      version: new Uint8Array([options[0], 0]),
-      isUDP,
-      needsResponse: true,
-      responseOptions: options,
-      encKey: encKey,
-      encIv: encIv,
-    };
-  } catch (e) {
-    return {
-      hasError: true,
-      message: "Stream header parsing failed: " + e.message,
-    };
-  }
-}
-
-function readSsHeader(ssBuffer) {
+function parseSsHeader(ssBuffer) {
   const view = new DataView(ssBuffer);
-
   const addressType = view.getUint8(0);
   let addressLength = 0;
   let addressValueIndex = 1;
   let addressValue = "";
-
   switch (addressType) {
     case 1:
       addressLength = 4;
@@ -1927,25 +738,13 @@ function readSsHeader(ssBuffer) {
       addressLength = 16;
       const dataView = new DataView(ssBuffer.slice(addressValueIndex, addressValueIndex + addressLength));
       const ipv6 = [];
-      for (let i = 0; i < 8; i++) {
-        ipv6.push(dataView.getUint16(i * 2).toString(16));
-      }
+      for (let i = 0; i < 8; i++) ipv6.push(dataView.getUint16(i * 2).toString(16));
       addressValue = ipv6.join(":");
       break;
     default:
-      return {
-        hasError: true,
-        message: `Invalid addressType for SS: ${addressType}`,
-      };
+      return { hasError: true, message: `Invalid addressType for ${reverse("skcoswodahS")}: ${addressType}` };
   }
-
-  if (!addressValue) {
-    return {
-      hasError: true,
-      message: `Destination address empty, address type is: ${addressType}`,
-    };
-  }
-
+  if (!addressValue) return { hasError: true, message: `Destination address empty, address type is: ${addressType}` };
   const portIndex = addressValueIndex + addressLength;
   const portBuffer = ssBuffer.slice(portIndex, portIndex + 2);
   const portRemote = new DataView(portBuffer).getUint16(0);
@@ -1961,21 +760,16 @@ function readSsHeader(ssBuffer) {
   };
 }
 
-function readNekoHeader(buffer) {
+function parseSselvHeader(buffer) {
   const version = new Uint8Array(buffer.slice(0, 1));
   let isUDP = false;
-
   const optLength = new Uint8Array(buffer.slice(17, 18))[0];
-
   const cmd = new Uint8Array(buffer.slice(18 + optLength, 18 + optLength + 1))[0];
   if (cmd === 1) {
   } else if (cmd === 2) {
     isUDP = true;
   } else {
-    return {
-      hasError: true,
-      message: `command ${cmd} is not supported`,
-    };
+    return { hasError: true, message: `command ${cmd} is not support, command 01-tcp,02-udp,03-mux` };
   }
   const portIndex = 18 + optLength + 1;
   const portBuffer = buffer.slice(portIndex, portIndex + 2);
@@ -1983,7 +777,6 @@ function readNekoHeader(buffer) {
 
   let addressIndex = portIndex + 2;
   const addressBuffer = new Uint8Array(buffer.slice(addressIndex, addressIndex + 1));
-
   const addressType = addressBuffer[0];
   let addressLength = 0;
   let addressValueIndex = addressIndex + 1;
@@ -2002,23 +795,13 @@ function readNekoHeader(buffer) {
       addressLength = 16;
       const dataView = new DataView(buffer.slice(addressValueIndex, addressValueIndex + addressLength));
       const ipv6 = [];
-      for (let i = 0; i < 8; i++) {
-        ipv6.push(dataView.getUint16(i * 2).toString(16));
-      }
+      for (let i = 0; i < 8; i++) ipv6.push(dataView.getUint16(i * 2).toString(16));
       addressValue = ipv6.join(":");
       break;
     default:
-      return {
-        hasError: true,
-        message: `invild addressType is ${addressType}`,
-      };
+      return { hasError: true, message: `invild  addressType is ${addressType}` };
   }
-  if (!addressValue) {
-    return {
-      hasError: true,
-      message: `addressValue is empty, addressType is ${addressType}`,
-    };
-  }
+  if (!addressValue) return { hasError: true, message: `addressValue is empty, addressType is ${addressType}` };
 
   return {
     hasError: false,
@@ -2032,23 +815,15 @@ function readNekoHeader(buffer) {
   };
 }
 
-function readHorseHeader(buffer) {
-  const dataBuffer = buffer.slice(58);
-  if (dataBuffer.byteLength < 6) {
-    return {
-      hasError: true,
-      message: "invalid request data",
-    };
-  }
+function parseNajortHeader(buffer) {
+  const socks5DataBuffer = buffer.slice(58);
+  if (socks5DataBuffer.byteLength < 6) return { hasError: true, message: "invalid SOCKS5 request data" };
 
   let isUDP = false;
-  const view = new DataView(dataBuffer);
+  const view = new DataView(socks5DataBuffer);
   const cmd = view.getUint8(0);
-  if (cmd == 3) {
-    isUDP = true;
-  } else if (cmd != 1) {
-    throw new Error("Unsupported command type!");
-  }
+  if (cmd == 3) isUDP = true;
+  else if (cmd != 1) return { hasError: true, message: "Unsupported command type!" };
 
   let addressType = view.getUint8(1);
   let addressLength = 0;
@@ -2057,38 +832,29 @@ function readHorseHeader(buffer) {
   switch (addressType) {
     case 1:
       addressLength = 4;
-      addressValue = new Uint8Array(dataBuffer.slice(addressValueIndex, addressValueIndex + addressLength)).join(".");
+      addressValue = new Uint8Array(socks5DataBuffer.slice(addressValueIndex, addressValueIndex + addressLength)).join(".");
       break;
     case 3:
-      addressLength = new Uint8Array(dataBuffer.slice(addressValueIndex, addressValueIndex + 1))[0];
+      addressLength = new Uint8Array(socks5DataBuffer.slice(addressValueIndex, addressValueIndex + 1))[0];
       addressValueIndex += 1;
-      addressValue = new TextDecoder().decode(dataBuffer.slice(addressValueIndex, addressValueIndex + addressLength));
+      addressValue = new TextDecoder().decode(
+        socks5DataBuffer.slice(addressValueIndex, addressValueIndex + addressLength)
+      );
       break;
     case 4:
       addressLength = 16;
-      const dataView = new DataView(dataBuffer.slice(addressValueIndex, addressValueIndex + addressLength));
+      const dataView = new DataView(socks5DataBuffer.slice(addressValueIndex, addressValueIndex + addressLength));
       const ipv6 = [];
-      for (let i = 0; i < 8; i++) {
-        ipv6.push(dataView.getUint16(i * 2).toString(16));
-      }
+      for (let i = 0; i < 8; i++) ipv6.push(dataView.getUint16(i * 2).toString(16));
       addressValue = ipv6.join(":");
       break;
     default:
-      return {
-        hasError: true,
-        message: `invalid addressType is ${addressType}`,
-      };
+      return { hasError: true, message: `invalid addressType is ${addressType}` };
   }
-
-  if (!addressValue) {
-    return {
-      hasError: true,
-      message: `address is empty, addressType is ${addressType}`,
-    };
-  }
+  if (!addressValue) return { hasError: true, message: `address is empty, addressType is ${addressType}` };
 
   const portIndex = addressValueIndex + addressLength;
-  const portBuffer = dataBuffer.slice(portIndex, portIndex + 2);
+  const portBuffer = socks5DataBuffer.slice(portIndex, portIndex + 2);
   const portRemote = new DataView(portBuffer).getUint16(0);
   return {
     hasError: false,
@@ -2096,314 +862,58 @@ function readHorseHeader(buffer) {
     addressType: addressType,
     portRemote: portRemote,
     rawDataIndex: portIndex + 4,
-    rawClientData: dataBuffer.slice(portIndex + 4),
+    rawClientData: socks5DataBuffer.slice(portIndex + 4),
     version: null,
     isUDP: isUDP,
   };
 }
 
-async function handleTCPOutBound(
-  remoteSocket,
-  addressRemote,
-  portRemote,
-  rawClientData,
-  webSocket,
-  responseHeader,
-  log,
-  config,
-) {
+// ============================================================
+// TCP / UDP OUTBOUND
+// ============================================================
+async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawClientData, webSocket, responseHeader, log) {
   async function connectAndWrite(address, port) {
-    const tcpSocket = connect({
-      hostname: address,
-      port: parseInt(port, 10),
-    });
+    if (!address || !port) throw new Error(`Invalid target ${address}:${port}`);
+    const tcpSocket = connect({ hostname: address, port: Number(port) });
     remoteSocket.value = tcpSocket;
-    log(`Connecting to ${address}:${port}`);
-
-    if (rawClientData && rawClientData.byteLength > 0) {
-      const writer = tcpSocket.writable.getWriter();
-      await writer.write(rawClientData);
-      writer.releaseLock();
-    }
-
-    return tcpSocket;
-  }
-
-  async function connectViaHttpProxy(parsedPrx, targetHost, targetPort) {
-    const tcpSocket = connect({
-      hostname: parsedPrx.host,
-      port: parsedPrx.port,
-    });
-    remoteSocket.value = tcpSocket;
-    log(`Tunneling via Upstream Proxy -> ${parsedPrx.host}:${parsedPrx.port} (Auth: ${parsedPrx.user ? 'YES' : 'NO'})`);
-
+    log(`connected to ${address}:${port}`);
     const writer = tcpSocket.writable.getWriter();
-
-    let connectReq = `CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n`;
-    if (parsedPrx.user && parsedPrx.pass) {
-      const authBase64 = btoa(`${parsedPrx.user}:${parsedPrx.pass}`);
-      connectReq += `Proxy-Authorization: Basic ${authBase64}\r\n`;
-    }
-    connectReq += `User-Agent: Cloudflare-Worker\r\nProxy-Connection: Keep-Alive\r\n\r\n`;
-
-    await writer.write(new TextEncoder().encode(connectReq));
-
-    const reader = tcpSocket.readable.getReader();
-    const { value: resChunk } = await reader.read();
-    reader.releaseLock();
-
-    const responseText = new TextDecoder().decode(resChunk || new Uint8Array(0));
-    if (!responseText.includes(" 200 ")) {
-      throw new Error(`Proxy authentication/tunneling failed: ${responseText.split("\r\n")[0]}`);
-    }
-
-    if (rawClientData && rawClientData.byteLength > 0) {
-      await writer.write(rawClientData);
-    }
+    await writer.write(rawClientData);
     writer.releaseLock();
-
     return tcpSocket;
   }
 
   async function retry() {
-    if (!prxIP) {
-      safeCloseWebSocket(webSocket);
-      return;
-    }
-
-    const parsed = parseProxy(prxIP);
-    if (!parsed) {
-      safeCloseWebSocket(webSocket);
-      return;
-    }
-
     try {
-      let tcpSocket;
-      if (parsed.user && parsed.pass) {
-        tcpSocket = await connectViaHttpProxy(parsed, addressRemote, portRemote);
-      } else {
-        tcpSocket = await connectAndWrite(parsed.host, parsed.port);
-      }
-
+      const [rAddr, rPort] = proxyIP.split(/[:=-]/);
+      const tcpSocket = await connectAndWrite(rAddr || addressRemote, rPort || portRemote);
       tcpSocket.closed
         .catch((error) => console.log("retry tcpSocket closed error", error))
         .finally(() => safeCloseWebSocket(webSocket));
-
-      if (config.ZERO_COPY_MODE === "ON") {
-        remoteSocketToWSZeroCopy(tcpSocket, webSocket, responseHeader, null, log);
-      } else if (config.TCP_OPTIMIZE_MODE === "OFF") {
-        remoteSocketToWSStandard(tcpSocket, webSocket, responseHeader, null, log);
-      } else {
-        remoteSocketToWSOptimized(tcpSocket, webSocket, responseHeader, null, log);
-      }
+      remoteSocketToWS(tcpSocket, webSocket, responseHeader, null, log);
     } catch (e) {
-      log(`Upstream proxy error: ${e.message}`);
+      log("retry() failed", e.message);
       safeCloseWebSocket(webSocket);
     }
   }
 
-  // Jika format proxy mengandung user:pass, langsung lewat upstream tunnel
-  const parsedPrx = parseProxy(prxIP);
-  if (parsedPrx && parsedPrx.user && parsedPrx.pass) {
-    try {
-      const tcpSocket = await connectViaHttpProxy(parsedPrx, addressRemote, portRemote);
-      if (config.ZERO_COPY_MODE === "ON") {
-        remoteSocketToWSZeroCopy(tcpSocket, webSocket, responseHeader, null, log);
-      } else if (config.TCP_OPTIMIZE_MODE === "OFF") {
-        remoteSocketToWSStandard(tcpSocket, webSocket, responseHeader, null, log);
-      } else {
-        remoteSocketToWSOptimized(tcpSocket, webSocket, responseHeader, null, log);
-      }
-    } catch (err) {
-      log(`Upstream proxy direct attempt error: ${err.message}`);
-      safeCloseWebSocket(webSocket);
-    }
-    return;
-  }
-
-  // Mode Standard / Bypass
   try {
     const tcpSocket = await connectAndWrite(addressRemote, portRemote);
-
-    if (config.ZERO_COPY_MODE === "ON") {
-      remoteSocketToWSZeroCopy(tcpSocket, webSocket, responseHeader, retry, log);
-    } else if (config.TCP_OPTIMIZE_MODE === "OFF") {
-      remoteSocketToWSStandard(tcpSocket, webSocket, responseHeader, retry, log);
-    } else {
-      remoteSocketToWSOptimized(tcpSocket, webSocket, responseHeader, retry, log);
-    }
+    remoteSocketToWS(tcpSocket, webSocket, responseHeader, retry, log);
   } catch (err) {
-    log(`Direct connect failed to ${addressRemote}:${portRemote}, switching to ProxyIP...`);
-    await retry();
+    log("initial connect failed", err.message);
+    return retry();
   }
 }
 
-// PIPELINE ZERO-COPY NATIVE DIRECT STREAM
-async function remoteSocketToWSZeroCopy(remoteSocket, webSocket, responseHeader, retry, log) {
-  let header = responseHeader;
-  let hasIncomingData = false;
-
-  await remoteSocket.readable
-    .pipeTo(
-      new WritableStream({
-        write(chunk) {
-          hasIncomingData = true;
-          if (webSocket.readyState !== WS_READY_STATE_OPEN) return;
-
-          if (header && header.byteLength > 0) {
-            const combined = new Uint8Array(header.byteLength + chunk.byteLength);
-            combined.set(new Uint8Array(header), 0);
-            combined.set(new Uint8Array(chunk), header.byteLength);
-            webSocket.send(combined.buffer);
-            header = null;
-          } else {
-            webSocket.send(chunk);
-          }
-        },
-        close() { log(`remoteConnection!.readable closed (Zero-Copy)`); },
-        abort(reason) { console.error(`remoteConnection!.readable abort (Zero-Copy)`, reason); }
-      })
-    )
-    .catch((error) => {
-      safeCloseWebSocket(webSocket);
-    });
-
-  if (!hasIncomingData && retry) { retry(); }
-}
-
-async function remoteSocketToWSStandard(remoteSocket, webSocket, responseHeader, retry, log) {
-  let header = responseHeader;
-  let hasIncomingData = false;
-
-  await remoteSocket.readable
-    .pipeTo(
-      new WritableStream({
-        async write(chunk, controller) {
-          hasIncomingData = true;
-          if (webSocket.readyState !== WS_READY_STATE_OPEN) {
-            controller.error("webSocket.readyState is not open");
-            return;
-          }
-          if (header && header.byteLength > 0) {
-            const combined = new Uint8Array(header.byteLength + chunk.byteLength);
-            combined.set(new Uint8Array(header), 0);
-            combined.set(new Uint8Array(chunk), header.byteLength);
-            webSocket.send(combined.buffer);
-            header = null;
-          } else {
-            webSocket.send(chunk);
-          }
-        },
-        close() { log(`remoteConnection!.readable is close`); },
-        abort(reason) { console.error(`remoteConnection!.readable abort`, reason); },
-      })
-    )
-    .catch((error) => {
-      console.error(`remoteSocketToWS standard exception`, error);
-      safeCloseWebSocket(webSocket);
-    });
-
-  if (!hasIncomingData && retry) { retry(); }
-}
-
-async function remoteSocketToWSOptimized(remoteSocket, webSocket, responseHeader, retry, log) {
-  let header = responseHeader;
-  let hasIncomingData = false;
-
-  const optimizedWriter = new WritableStream({
-    async write(chunk, controller) {
-      hasIncomingData = true;
-      if (webSocket.readyState !== WS_READY_STATE_OPEN) {
-        controller.error("webSocket.readyState is not open");
-        return;
-      }
-      if (header && header.byteLength > 0) {
-        const combined = new Uint8Array(header.byteLength + chunk.byteLength);
-        combined.set(new Uint8Array(header), 0);
-        combined.set(new Uint8Array(chunk), header.byteLength);
-        webSocket.send(combined.buffer);
-        header = null;
-      } else {
-        webSocket.send(chunk);
-      }
-    },
-    close() { log(`remoteConnection!.readable is close (optimized)`); },
-    abort(reason) { console.error(`remoteConnection!.readable abort (optimized)`, reason); },
-  });
-
-  try {
-    await remoteSocket.readable.pipeTo(optimizedWriter);
-  } catch (error) {
-    console.error(`remoteSocketToWS optimized exception`, error);
-    safeCloseWebSocket(webSocket);
-  }
-
-  if (!hasIncomingData && retry) { retry(); }
-}
-
-async function handleDoHOutbound(dohUrl, dataChunk, webSocket, responseHeader, log) {
+async function handleUDPOutbound(targetAddress, targetPort, udpChunk, webSocket, responseHeader, log) {
   try {
     let protocolHeader = responseHeader;
-
-    const dohResponse = await fetch(dohUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/dns-message",
-        "Accept": "application/dns-message",
-      },
-      body: dataChunk,
-    });
-
-    if (dohResponse.ok && webSocket.readyState === WS_READY_STATE_OPEN) {
-      const dnsResponseBuffer = await dohResponse.arrayBuffer();
-      
-      if (protocolHeader) {
-        webSocket.send(await new Blob([protocolHeader, dnsResponseBuffer]).arrayBuffer());
-      } else {
-        webSocket.send(dnsResponseBuffer);
-      }
-    }
-  } catch (e) {
-    console.error(`Error handling DoH Outbound: ${e.message}`);
-  }
-}
-
-async function handleUDPOutbound(targetAddress, targetPort, dataChunk, webSocket, responseHeader, log, config) {
-  try {
-    let protocolHeader = responseHeader;
-    let tcpSocket;
-
-    if (config.UDP_MODE === "NATIVE") {
-      tcpSocket = connect({
-        hostname: targetAddress,
-        port: targetPort,
-      });
-
-      const writer = tcpSocket.writable.getWriter();
-      await writer.write(dataChunk);
-      writer.releaseLock();
-    } else {
-      const relayHost = config.UDP_RELAY_HOST || "udp-relay.hobihaus.space";
-      const relayPort = config.UDP_RELAY_PORT || 7300;
-
-      tcpSocket = connect({
-        hostname: relayHost,
-        port: relayPort,
-      });
-
-      const header = `udp:${targetAddress}:${targetPort}`;
-      const headerBuffer = new TextEncoder().encode(header);
-      const separator = new Uint8Array([0x7c]);
-      const relayMessage = new Uint8Array(headerBuffer.length + separator.length + dataChunk.byteLength);
-      relayMessage.set(headerBuffer, 0);
-      relayMessage.set(separator, headerBuffer.length);
-      relayMessage.set(new Uint8Array(dataChunk), headerBuffer.length + separator.length);
-
-      const writer = tcpSocket.writable.getWriter();
-      await writer.write(relayMessage);
-      writer.releaseLock();
-    }
-
+    const tcpSocket = connect({ hostname: targetAddress, port: targetPort });
+    log(`Connected to ${targetAddress}:${targetPort}`);
+    const writer = tcpSocket.writable.getWriter();
+    await writer.write(udpChunk);
+    writer.releaseLock();
     await tcpSocket.readable.pipeTo(
       new WritableStream({
         async write(chunk) {
@@ -2420,59 +930,93 @@ async function handleUDPOutbound(targetAddress, targetPort, dataChunk, webSocket
           log(`UDP connection to ${targetAddress} closed`);
         },
         abort(reason) {
-          console.error(`UDP connection aborted due to ${reason}`);
+          console.error(`UDP connection to ${targetPort} aborted due to ${reason}`);
         },
-      }),
+      })
     );
   } catch (e) {
-    console.error(`Error while handling UDP outbound: ${e.message}`);
+    console.error(`Error while handling UDP outbound, error ${e.message}`);
   }
 }
 
+// ============================================================
+// WS STREAM
+// ============================================================
 function makeReadableWebSocketStream(webSocketServer, earlyDataHeader, log) {
   let readableStreamCancel = false;
   const stream = new ReadableStream({
     start(controller) {
       webSocketServer.addEventListener("message", (event) => {
-        if (readableStreamCancel) {
-          return;
-        }
-        const message = event.data;
-        controller.enqueue(message);
+        if (readableStreamCancel) return;
+        controller.enqueue(event.data);
       });
       webSocketServer.addEventListener("close", () => {
         safeCloseWebSocket(webSocketServer);
-        if (readableStreamCancel) {
-          return;
-        }
-        controller.close();
+        if (readableStreamCancel) return;
+        try { controller.close(); } catch {}
       });
       webSocketServer.addEventListener("error", (err) => {
         log("webSocketServer has error");
-        controller.error(err);
+        try { controller.error(err); } catch {}
       });
       const { earlyData, error } = base64ToArrayBuffer(earlyDataHeader);
       if (error) {
-        controller.error(error);
+        try { controller.error(error); } catch {}
       } else if (earlyData) {
         controller.enqueue(earlyData);
       }
     },
-
     pull(controller) {},
     cancel(reason) {
-      if (readableStreamCancel) {
-        return;
-      }
+      if (readableStreamCancel) return;
       log(`ReadableStream was canceled, due to ${reason}`);
       readableStreamCancel = true;
       safeCloseWebSocket(webSocketServer);
     },
   });
-
   return stream;
 }
 
+async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry, log) {
+  let header = responseHeader;
+  let hasIncomingData = false;
+  await remoteSocket.readable
+    .pipeTo(
+      new WritableStream({
+        start() {},
+        async write(chunk, controller) {
+          hasIncomingData = true;
+          if (webSocket.readyState !== WS_READY_STATE_OPEN) {
+            controller.error("webSocket.readyState is not open, maybe close");
+          }
+          if (header) {
+            webSocket.send(await new Blob([header, chunk]).arrayBuffer());
+            header = null;
+          } else {
+            webSocket.send(chunk);
+          }
+        },
+        close() {
+          log(`remoteConnection!.readable is close with hasIncomingData is ${hasIncomingData}`);
+        },
+        abort(reason) {
+          console.error(`remoteConnection!.readable abort`, reason);
+        },
+      })
+    )
+    .catch((error) => {
+      console.error(`remoteSocketToWS has exception `, error.stack || error);
+      safeCloseWebSocket(webSocket);
+    });
+  if (hasIncomingData === false && retry) {
+    log(`retry`);
+    retry();
+  }
+}
+
+// ============================================================
+// HELPERS
+// ============================================================
 function safeCloseWebSocket(socket) {
   try {
     if (socket.readyState === WS_READY_STATE_OPEN || socket.readyState === WS_READY_STATE_CLOSING) {
@@ -2483,15 +1027,39 @@ function safeCloseWebSocket(socket) {
   }
 }
 
-async function checkPrxHealth(prxIP, prxPort) {
-  const req = await fetch(`https://id1.foolvpn.web.id/api/v1/check?ip=${prxIP}:${prxPort}`);
-  return await req.json();
+async function checkProxyHealth(proxyIPx, proxyPort) {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    const res = await fetch(`${PROXY_HEALTH_CHECK_API}?ip=${proxyIPx}:${proxyPort}`, {
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) {
+      return { proxyip: false, error: `HTTP ${res.status}` };
+    }
+    const data = await res.json();
+    const coloIata = data?.colo?.iata || (typeof data?.colo === "string" ? data.colo : "");
+    return {
+      proxyip: data.proxyip === true,
+      ip: data.ip,
+      delay: data.delay,
+      hostname: data.hostname,
+      httpProtocol: data.httpProtocol,
+      asn: data.asn,
+      asOrganization: data.asOrganization,
+      country: data.country,
+      city: data.city,
+      region: data.region,
+      colo: coloIata,
+    };
+  } catch (e) {
+    return { proxyip: false, error: e.name === "AbortError" ? "timeout 12s" : e.message };
+  }
 }
 
 function base64ToArrayBuffer(base64Str) {
-  if (!base64Str) {
-    return { error: null };
-  }
+  if (!base64Str) return { error: null };
   try {
     base64Str = base64Str.replace(/-/g, "+").replace(/_/g, "/");
     const decode = atob(base64Str);
@@ -2508,7 +1076,6 @@ function arrayBufferToHex(buffer) {
 
 function shuffleArray(array) {
   let currentIndex = array.length;
-
   while (currentIndex != 0) {
     let randomIndex = Math.floor(Math.random() * currentIndex);
     currentIndex--;
@@ -2516,7 +1083,18 @@ function shuffleArray(array) {
   }
 }
 
+async function generateHashFromText(text) {
+  const msgUint8 = new TextEncoder().encode(text);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", msgUint8);
+  return [...new Uint8Array(hashBuffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function reverse(s) {
+  return s.split("").reverse().join("");
+}
+
 function getFlagEmoji(isoCode) {
+  if (!isoCode || isoCode === "XX") return "🌐";
   const codePoints = isoCode
     .toUpperCase()
     .split("")
@@ -2524,83 +1102,505 @@ function getFlagEmoji(isoCode) {
   return String.fromCodePoint(...codePoints);
 }
 
-// CRYPTO HELPERS
-async function md5(...inputs) {
-  const combined = new Uint8Array(inputs.reduce((acc, input) => acc + input.length, 0));
-  let offset = 0;
-  for (const input of inputs) {
-    combined.set(new Uint8Array(input), offset);
-    offset += input.length;
-  }
-  const hashBuffer = await crypto.subtle.digest("MD5", combined);
-  return new Uint8Array(hashBuffer);
-}
-
-async function sha256(input) {
-  const hashBuffer = await crypto.subtle.digest("SHA-256", input);
-  return new Uint8Array(hashBuffer);
-}
-
-async function kdf(key, path) {
-  async function hmacSha256(key, data) {
-    const hmacKey = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const signature = await crypto.subtle.sign("HMAC", hmacKey, data);
-    return new Uint8Array(signature);
+// ============================================================
+// CLOUDFLARE API
+// ============================================================
+class CloudflareApi {
+  constructor(svc = serviceName, root = rootDomain) {
+    this.bearer = `Bearer ${apiKey}`;
+    this.accountID = accountID;
+    this.zoneID = zoneID;
+    this.apiEmail = apiEmail;
+    this.apiKey = apiKey;
+    this.serviceName = svc;
+    this.rootDomain = root;
+    this.headers = { Authorization: this.bearer };
   }
 
-  async function recursiveHash(keyBytes, innerHashFn) {
-    return async (data) => {
-      const ipad = new Uint8Array(64);
-      const opad = new Uint8Array(64);
+  async getDomainList() {
+    const url = `https://api.cloudflare.com/client/v4/accounts/${this.accountID}/workers/domains`;
+    const res = await fetch(url, { headers: { ...this.headers } });
+    if (res.status == 200) {
+      const respJson = await res.json();
+      return respJson.result.filter((data) => data.service == this.serviceName).map((data) => data.hostname);
+    }
+    return [];
+  }
 
-      ipad.set(keyBytes.slice(0, Math.min(64, keyBytes.length)));
-      opad.set(keyBytes.slice(0, Math.min(64, keyBytes.length)));
+  async registerDomain(domain) {
+    domain = domain.toLowerCase();
+    const registeredDomains = await this.getDomainList();
+    if (!domain.endsWith(this.rootDomain)) return 400;
+    if (registeredDomains.includes(domain)) return 409;
+    try {
+      // FIX #6: Test domain langsung (bukan replaceAll yang salah target)
+      const domainTest = await fetch(`https://${domain}`);
+      if (domainTest.status == 530) return domainTest.status;
+      const badWordsListRes = await fetch(BAD_WORDS_LIST);
+      if (badWordsListRes.status == 200) {
+        const badWordsList = (await badWordsListRes.text()).split("\n");
+        for (const badWord of badWordsList) {
+          if (badWord && domain.includes(badWord.toLowerCase())) return 403;
+        }
+      } else {
+        return 403;
+      }
+    } catch (e) {
+      return 400;
+    }
+    const url = `https://api.cloudflare.com/client/v4/accounts/${this.accountID}/workers/domains`;
+    const res = await fetch(url, {
+      method: "PUT",
+      body: JSON.stringify({
+        environment: "production",
+        hostname: domain,
+        service: this.serviceName,
+        zone_id: this.zoneID,
+      }),
+      headers: { ...this.headers },
+    });
+    return res.status;
+  }
+}
 
-      for (let i = 0; i < 64; i++) {
-        ipad[i] ^= 0x36;
-        opad[i] ^= 0x5c;
+// ============================================================
+// HTML PAGE
+// ============================================================
+let baseHTML = `
+<!DOCTYPE html>
+<html lang="en" id="html" class="scroll-auto scrollbar-hide dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kuncung - Proxy List</title>
+    <link rel="icon" type="image/x-icon" href="https://upload.unmul.ac.id/uploads/04dadownload.jpeg">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      .scrollbar-hide::-webkit-scrollbar { display: none; }
+      .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/lozad/dist/lozad.min.js"></script>
+    <script>tailwind.config = { darkMode: 'selector' }</script>
+  </head>
+  <body class="bg-white dark:bg-neutral-800 bg-fixed">
+    <div id="notification-badge" class="fixed z-50 opacity-0 transition-opacity ease-in-out duration-300 mt-9 mr-6 right-0 p-3 max-w-sm bg-white rounded-xl border border-2 border-neutral-800 flex items-center gap-x-4">
+      <div class="shrink-0">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#171717" class="size-6">
+          <path d="M5.85 3.5a.75.75 0 0 0-1.117-1 9.719 9.719 0 0 0-2.348 4.876.75.75 0 0 0 1.479.248A8.219 8.219 0 0 1 5.85 3.5ZM19.267 2.5a.75.75 0 1 0-1.118 1 8.22 8.22 0 0 1 1.987 4.124.75.75 0 0 0 1.48-.248A9.72 9.72 0 0 0 19.266 2.5Z"/>
+          <path fill-rule="evenodd" d="M12 2.25A6.75 6.75 0 0 0 5.25 9v.75a8.217 8.217 0 0 1-2.119 5.52.75.75 0 0 0 .298 1.206c1.544.57 3.16.99 4.831 1.243a3.75 3.75 0 1 0 7.48 0 24.583 24.583 0 0 0 4.83-1.244.75.75 0 0 0 .298-1.205 8.217 8.217 0 0 1-2.118-5.52V9A6.75 6.75 0 0 0 12 2.25ZM9.75 18c0-.034 0-.067.002-.1a25.05 25.05 0 0 0 4.496 0l.002.1a2.25 2.25 0 1 1-4.5 0Z" clip-rule="evenodd"/>
+        </svg>
+      </div>
+      <div>
+        <div class="text-md font-bold text-blue-500">Berhasil!</div>
+        <p class="text-sm text-neutral-800">Akun berhasil disalin</p>
+      </div>
+    </div>
+    <div>
+      <div class="h-full fixed top-0 w-14 bg-white dark:bg-neutral-800 border-r-2 border-neutral-800 dark:border-white z-20 overflow-y-scroll scrollbar-hide">
+        <div class="text-2xl flex flex-col items-center h-full gap-2">
+          PLACEHOLDER_BENDERA_NEGARA
+        </div>
+      </div>
+    </div>
+    <div id="container-header">
+      <div id="container-info" class="bg-amber-400 border-2 border-neutral-800 text-right px-5">
+        <div class="flex justify-end gap-3 text-sm">
+          <p id="container-info-ip">IP: ...</p>
+          <p id="container-info-country">Country: ...</p>
+          <p id="container-info-isp">ISP: ...</p>
+        </div>
+      </div>
+    </div>
+    <div class="container">
+      <div id="container-title" class="sticky bg-white dark:bg-neutral-800 border-b-2 border-neutral-800 dark:border-white z-10 py-6 w-screen">
+        <h1 class="text-xl text-center text-neutral-800 dark:text-white">
+          PLACEHOLDER_JUDUL
+        </h1>
+      </div>
+      <div class="flex gap-6 pt-10 w-screen justify-center">
+        PLACEHOLDER_PROXY_GROUP
+      </div>
+      <nav id="container-pagination" class="fixed bottom-0 left-1/2 transform -translate-x-1/2 mb-4 z-50">
+        <ul class="flex justify-center space-x-4">
+          PLACEHOLDER_PAGE_BUTTON
+        </ul>
+      </nav>
+    </div>
+
+    <div id="container-window" class="hidden">
+      <div class="fixed z-20 top-0 w-full h-full bg-white dark:bg-neutral-800">
+        <p id="container-window-info" class="text-center w-full h-full top-1/4 absolute dark:text-white"></p>
+      </div>
+      <div id="output-window" class="fixed z-20 top-0 right-0 w-full h-full flex justify-center items-center hidden">
+        <div class="w-[75%] h-[30%] flex flex-col gap-1 p-1 text-center rounded-md">
+          <div class="basis-1/6 w-full h-full rounded-md">
+            <div class="flex w-full h-full gap-1 justify-between">
+              <button onclick="copyToClipboardAsTarget('clash')" class="basis-1/2 p-2 rounded-full bg-amber-400 flex justify-center items-center">Clash</button>
+              <button onclick="copyToClipboardAsTarget('sfa')" class="basis-1/2 p-2 rounded-full bg-amber-400 flex justify-center items-center">SFA</button>
+              <button onclick="copyToClipboardAsTarget('bfr')" class="basis-1/2 p-2 rounded-full bg-amber-400 flex justify-center items-center">BFR</button>
+            </div>
+          </div>
+          <div class="basis-1/6 w-full h-full rounded-md">
+            <div class="flex w-full h-full gap-1 justify-between">
+              <button onclick="copyToClipboardAsTarget('v2ray')" class="basis-1/2 p-2 rounded-full bg-amber-400 flex justify-center items-center">V2Ray/Xray</button>
+              <button onclick="copyToClipboardAsRaw()" class="basis-1/2 p-2 rounded-full bg-amber-400 flex justify-center items-center">Raw</button>
+            </div>
+          </div>
+          <div class="basis-1/6 w-full h-full rounded-md">
+            <div class="flex w-full h-full gap-1 justify-center">
+              <button onclick="toggleOutputWindow()" class="basis-1/2 border-2 border-indigo-400 hover:bg-indigo-400 dark:text-white p-2 rounded-full flex justify-center items-center">Close</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="wildcards-window" class="fixed hidden z-20 top-0 right-0 w-full h-full flex justify-center items-center">
+        <div class="w-[75%] h-[30%] flex flex-col gap-1 p-1 text-center rounded-md">
+          <div class="basis-1/6 w-full h-full rounded-md">
+            <div class="flex w-full h-full gap-1 justify-between">
+              <input id="new-domain-input" type="text" placeholder="Input wildcard" class="basis-11/12 w-full h-full px-6 rounded-md focus:outline-0" />
+              <button onclick="registerDomain()" class="p-2 rounded-full bg-amber-400 flex justify-center items-center">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-6">
+                  <path fill-rule="evenodd" d="M16.72 7.72a.75.75 0 0 1 1.06 0l3.75 3.75a.75.75 0 0 1 0 1.06l-3.75 3.75a.75.75 0 1 1-1.06-1.06l2.47-2.47H3a.75.75 0 0 1 0-1.5h16.19l-2.47-2.47a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="basis-5/6 w-full h-full rounded-md">
+            <div id="container-domains" class="w-full h-full rounded-md flex flex-col gap-1 overflow-scroll scrollbar-hide"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <div class="fixed bottom-3 right-3 flex flex-col gap-1 z-50">
+        <a href="${DONATE_LINK}" target="_blank">
+          <button class="bg-green-500 rounded-full border-2 border-neutral-800 p-1 block">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-6">
+              <path d="M10.464 8.746c.227-.18.497-.311.786-.394v2.795a2.252 2.252 0 0 1-.786-.393c-.394-.313-.546-.681-.546-1.004 0-.323.152-.691.546-1.004ZM12.75 15.662v-2.824c.347.085.664.228.921.421.427.32.579.686.579.991 0 .305-.152.671-.579.991a2.534 2.534 0 0 1-.921.42Z"/>
+              <path fill-rule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25ZM12.75 6a.75.75 0 0 0-1.5 0v.816a3.836 3.836 0 0 0-1.72.756c-.712.566-1.112 1.35-1.112 2.178 0 .829.4 1.612 1.113 2.178.502.4 1.102.647 1.719.756v2.978a2.536 2.536 0 0 1-.921-.421l-.879-.66a.75.75 0 0 0-.9 1.2l.879.66c.533.4 1.169.645 1.821.75V18a.75.75 0 0 0 1.5 0v-.81a4.124 4.124 0 0 0 1.821-.749c.745-.559 1.179-1.344 1.179-2.191 0-.847-.434-1.632-1.179-2.191a4.122 4.122 0 0 0-1.821-.75V8.354c.29.082.559.213.786.393l.415.33a.75.75 0 0 0 .933-1.175l-.415-.33a3.836 3.836 0 0 0-1.719-.755V6Z" clip-rule="evenodd"/>
+            </svg>
+          </button>
+        </a>
+        <button onclick="toggleWildcardsWindow()" class="bg-indigo-400 rounded-full border-2 border-neutral-800 p-1 PLACEHOLDER_API_READY">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 9V4.5M9 9H4.5M9 9 3.75 3.75M9 15v4.5M9 15H4.5M9 15l-5.25 5.25M15 9h4.5M15 9V4.5M15 9l5.25-5.25M15 15h4.5M15 15v4.5m0-4.5 5.25 5.25"/>
+          </svg>
+        </button>
+        <button onclick="toggleDarkMode()" class="bg-amber-400 rounded-full border-2 border-neutral-800 p-1">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z"></path>
+          </svg>
+        </button>
+      </div>
+    </footer>
+
+    <script>
+      const rootDomain = "${serviceName}.${rootDomain}";
+      const notification = document.getElementById("notification-badge");
+      const windowContainer = document.getElementById("container-window");
+      const windowInfoContainer = document.getElementById("container-window-info");
+      const converterUrl = "https://script.google.com/macros/s/AKfycbwwVeHNUlnP92syOP82p1dOk_-xwBgRIxkTjLhxxZ5UXicrGOEVNc5JaSOu0Bgsx_gG/exec";
+      const HEALTH_API = "https://cprx-ku6.vercel.app/api/check";
+
+      let isDomainListFetched = false;
+      let rawConfig = "";
+
+      function getDomainList() {
+        if (isDomainListFetched) return;
+        isDomainListFetched = true;
+        windowInfoContainer.innerText = "Fetching data...";
+        const url = "https://" + rootDomain + "/api/v1/domains/get";
+        fetch(url).then(async (res) => {
+          const domainListContainer = document.getElementById("container-domains");
+          domainListContainer.innerHTML = "";
+          if (res.status == 200) {
+            windowInfoContainer.innerText = "Done!";
+            const respJson = await res.json();
+            for (const domain of respJson) {
+              const domainElement = document.createElement("p");
+              domainElement.classList.add("w-full", "bg-amber-400", "rounded-md");
+              domainElement.innerText = domain;
+              domainListContainer.appendChild(domainElement);
+            }
+          } else {
+            windowInfoContainer.innerText = "Failed!";
+          }
+        });
       }
 
-      const innerData = new Uint8Array(ipad.length + data.length);
-      innerData.set(ipad);
-      innerData.set(data, ipad.length);
-      const innerResult = await innerHashFn(innerData);
+      function registerDomain() {
+        const domainInputElement = document.getElementById("new-domain-input");
+        const rawDomain = domainInputElement.value.toLowerCase();
+        const domain = domainInputElement.value + "." + rootDomain;
+        if (!rawDomain.match(/\\w+\\.\\w+$/) || rawDomain.endsWith(rootDomain)) {
+          windowInfoContainer.innerText = "Invalid URL!";
+          return;
+        }
+        windowInfoContainer.innerText = "Pushing request...";
+        const url = "https://" + rootDomain + "/api/v1/domains/put?domain=" + domain;
+        fetch(url).then((res) => {
+          if (res.status == 200) {
+            windowInfoContainer.innerText = "Done!";
+            domainInputElement.value = "";
+            isDomainListFetched = false;
+            getDomainList();
+          } else {
+            if (res.status == 409) windowInfoContainer.innerText = "Domain exists!";
+            else windowInfoContainer.innerText = "Error " + res.status;
+          }
+        });
+      }
 
-      const outerData = new Uint8Array(opad.length + innerResult.length);
-      outerData.set(opad);
-      outerData.set(innerResult, opad.length);
-      return await innerHashFn(outerData);
-    };
+      function copyToClipboard(text) {
+        toggleOutputWindow();
+        rawConfig = text;
+      }
+
+      function copyToClipboardAsRaw() {
+        navigator.clipboard.writeText(rawConfig);
+        notification.classList.remove("opacity-0");
+        setTimeout(() => notification.classList.add("opacity-0"), 2000);
+      }
+
+      async function copyToClipboardAsTarget(target) {
+        windowInfoContainer.innerText = "Generating config...";
+        const url = "${CONVERTER_URL}";
+        const res = await fetch(url, {
+          method: "POST",
+          body: JSON.stringify({ url: rawConfig, format: target, template: "cf" }),
+        });
+        if (res.status == 200) {
+          windowInfoContainer.innerText = "Done!";
+          navigator.clipboard.writeText(await res.text());
+          notification.classList.remove("opacity-0");
+          setTimeout(() => notification.classList.add("opacity-0"), 2000);
+        } else {
+          windowInfoContainer.innerText = "Error " + res.statusText;
+        }
+      }
+
+      function navigateTo(link) {
+        window.location.href = link + window.location.search;
+      }
+
+      function toggleOutputWindow() {
+        windowInfoContainer.innerText = "Select output:";
+        toggleWindow();
+        const rootElement = document.getElementById("output-window");
+        if (rootElement.classList.contains("hidden")) rootElement.classList.remove("hidden");
+        else rootElement.classList.add("hidden");
+      }
+
+      function toggleWildcardsWindow() {
+        windowInfoContainer.innerText = "Domain list";
+        toggleWindow();
+        getDomainList();
+        const rootElement = document.getElementById("wildcards-window");
+        if (rootElement.classList.contains("hidden")) rootElement.classList.remove("hidden");
+        else rootElement.classList.add("hidden");
+      }
+
+      function toggleWindow() {
+        if (windowContainer.classList.contains("hidden")) windowContainer.classList.remove("hidden");
+        else windowContainer.classList.add("hidden");
+      }
+
+      function toggleDarkMode() {
+        const rootElement = document.getElementById("html");
+        if (rootElement.classList.contains("dark")) rootElement.classList.remove("dark");
+        else rootElement.classList.add("dark");
+      }
+
+      function checkProxy() {
+        for (let i = 0; ; i++) {
+          const pingElement = document.getElementById("ping-" + i);
+          if (pingElement == undefined) break;
+
+          const target = pingElement.textContent
+            .split(" ")
+            .find((t) => /^\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+$/.test(t));
+          if (!target) continue;
+
+          pingElement.textContent = "Checking...";
+          pingElement.classList.remove("text-green-600", "text-red-600");
+
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+          fetch(HEALTH_API + "?ip=" + encodeURIComponent(target), {
+            method: "GET",
+            mode: "cors",
+            cache: "no-store",
+            signal: controller.signal,
+          })
+            .then(async (res) => {
+              clearTimeout(timeoutId);
+              if (res.status == 200) {
+                const jsonResp = await res.json();
+                const colo = (jsonResp && jsonResp.colo && jsonResp.colo.iata) || (typeof (jsonResp && jsonResp.colo) === "string" ? jsonResp.colo : "?");
+                if (jsonResp.proxyip === true) {
+                  pingElement.textContent = "Active " + (jsonResp.delay || "?") + " (" + colo + ")";
+                  pingElement.classList.remove("dark:text-white", "text-red-600");
+                  pingElement.classList.add("text-green-600");
+                } else {
+                  pingElement.textContent = "Inactive";
+                  pingElement.classList.remove("dark:text-white", "text-green-600");
+                  pingElement.classList.add("text-red-600");
+                }
+              } else {
+                pingElement.textContent = "HTTP " + res.status;
+                pingElement.classList.remove("dark:text-white", "text-green-600");
+                pingElement.classList.add("text-red-600");
+              }
+            })
+            .catch((err) => {
+              clearTimeout(timeoutId);
+              const msg = err.name === "AbortError" ? "Timeout 15s" : err.message;
+              pingElement.textContent = "Err: " + msg;
+              pingElement.classList.remove("dark:text-white", "text-green-600");
+              pingElement.classList.add("text-red-600");
+            });
+        }
+      }
+
+      function checkGeoip() {
+        const containerIP = document.getElementById("container-info-ip");
+        const containerCountry = document.getElementById("container-info-country");
+        const containerISP = document.getElementById("container-info-isp");
+
+        fetch("/api/v1/myip", { cache: "no-store" })
+          .then(async (res) => {
+            if (!res.ok) {
+              containerIP.innerText = "IP: HTTP " + res.status;
+              return;
+            }
+            const text = await res.text();
+            let respJson;
+            try { respJson = JSON.parse(text); }
+            catch { containerIP.innerText = "IP: bad json"; return; }
+
+            const ip = respJson.ip || "unknown";
+            const country = respJson.country || "?";
+            const isp = respJson.asOrganization || respJson.org || "?";
+            containerIP.innerText = "IP: " + ip;
+            containerCountry.innerText = "Country: " + country;
+            containerISP.innerText = "ISP: " + isp;
+          })
+          .catch((err) => {
+            containerIP.innerText = "IP: err " + err.message;
+          });
+      }
+
+      window.onload = () => {
+        checkGeoip();
+        checkProxy();
+        const observer = lozad(".lozad", {
+          load: function (el) { el.classList.remove("scale-95"); },
+        });
+        observer.observe();
+      };
+
+      window.onscroll = () => {
+        const paginationContainer = document.getElementById("container-pagination");
+        if (window.innerHeight + Math.round(window.scrollY) >= document.body.offsetHeight) {
+          paginationContainer.classList.remove("-translate-y-6");
+        } else {
+          paginationContainer.classList.add("-translate-y-6");
+        }
+      };
+    </script>
+  </body>
+</html>
+`;
+
+// ============================================================
+// DOCUMENT BUILDER
+// ============================================================
+class Document {
+  proxies = [];
+
+  constructor(request) {
+    this.html = baseHTML;
+    this.request = request;
+    this.url = new URL(this.request.url);
   }
 
-  const sha256Hash = async (data) => {
-    return new Uint8Array(await crypto.subtle.digest("SHA-256", data));
-  };
-
-  let currentHashFn = await recursiveHash(new TextEncoder().encode("VMess AEAD KDF"), sha256Hash);
-
-  for (const salt of path) {
-    const saltBytes = typeof salt === "string" ? new TextEncoder().encode(salt) : new Uint8Array(salt);
-    currentHashFn = await recursiveHash(saltBytes, currentHashFn);
+  setTitle(title) {
+    this.html = this.html.replaceAll("PLACEHOLDER_JUDUL", title);
   }
 
-  return await currentHashFn(key);
-}
-
-async function aesGcmDecrypt(key, nonce, data, aad) {
-  const cryptoKey = await crypto.subtle.importKey("raw", key, { name: "AES-GCM" }, false, ["decrypt"]);
-
-  try {
-    const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce, additionalData: aad }, cryptoKey, data);
-    return new Uint8Array(decrypted);
-  } catch (e) {
-    throw new Error("AEAD decryption failed: " + e.message);
+  addInfo(text) {
+    text = `<span>${text}</span>`;
+    this.html = this.html.replaceAll("PLACEHOLDER_INFO", `${text}\nPLACEHOLDER_INFO`);
   }
-}
 
-async function aesGcmEncrypt(key, nonce, data, aad) {
-  const cryptoKey = await crypto.subtle.importKey("raw", key, { name: "AES-GCM" }, false, ["encrypt"]);
+  registerProxies(data, proxies) {
+    this.proxies.push({ ...data, list: proxies });
+  }
 
-  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aad }, cryptoKey, data);
-  return new Uint8Array(encrypted);
+  buildProxyGroup() {
+    let proxyGroupElement = "";
+    proxyGroupElement += `<div class="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-4 gap-6">`;
+    for (let i = 0; i < this.proxies.length; i++) {
+      const proxyData = this.proxies[i];
+      proxyGroupElement += `<div class="lozad mb-4 bg-white dark:bg-neutral-900 rounded-2xl shadow-md hover:shadow-xl transition-all duration-300 w-72 p-5">`;
+      proxyGroupElement += `  <div id="countryFlag" class="mb-3" class="absolute -translate-y-9 -translate-x-2 border-2 border-neutral-800 rounded-full overflow-hidden"><img width="32" src="https://hatscripts.github.io/circle-flags/flags/${(proxyData.country || "xx").toLowerCase()}.svg" /></div>`;
+      proxyGroupElement += `  <div>`;
+      proxyGroupElement += `    <div id="ping-${i}" class="animate-pulse text-xs font-semibold dark:text-white">Idle ${proxyData.proxyIP}:${proxyData.proxyPort}</div>`;
+      proxyGroupElement += `  </div>`;
+      proxyGroupElement += `  <div class="rounded py-1 px-2 bg-amber-400 dark:bg-neutral-800 dark:border-2 dark:border-amber-400">`;
+      proxyGroupElement += `    <h5 class="font-bold text-md text-neutral-900 dark:text-white mb-1 overflow-x-scroll scrollbar-hide text-nowrap">${proxyData.org}</h5>`;
+      proxyGroupElement += `    <div class="text-neutral-900 dark:text-white text-sm">`;
+      proxyGroupElement += `      <p>IP: ${proxyData.proxyIP}</p>`;
+      proxyGroupElement += `      <p>Port: ${proxyData.proxyPort}</p>`;
+      proxyGroupElement += `      <div id="container-region-check-${i}">`;
+      proxyGroupElement += `        <input id="config-sample-${i}" class="hidden" type="text" value="${proxyData.list[0] || ""}">`;
+      proxyGroupElement += `      </div>`;
+      proxyGroupElement += `    </div>`;
+      proxyGroupElement += `  </div>`;
+      proxyGroupElement += `  <div class="flex flex-col gap-2 mt-3 text-sm">`;
+      for (let x = 0; x < proxyData.list.length; x++) {
+        const indexName = [
+          `${reverse("NAJORT")} TLS`,
+          `${reverse("SSELV")} TLS`,
+          `${reverse("SS")} TLS`,
+          `${reverse("NAJORT")} NTLS`,
+          `${reverse("SSELV")} NTLS`,
+          `${reverse("SS")} NTLS`,
+        ];
+        const proxy = proxyData.list[x];
+        if (x % 2 == 0) proxyGroupElement += `<div class="flex gap-2 justify-around w-full">`;
+        proxyGroupElement += `<button class="px-3 py-1 bg-gradient-to-r from-indigo-500 to-purple-500 text-white rounded-md hover:scale-105 transition w-full text-sm" onclick="copyToClipboard('${proxy}')">${indexName[x]}</button>`;
+        if (x % 2 == 1) proxyGroupElement += `</div>`;
+      }
+      proxyGroupElement += `  </div>`;
+      proxyGroupElement += `</div>`;
+    }
+    proxyGroupElement += `</div>`;
+    this.html = this.html.replaceAll("PLACEHOLDER_PROXY_GROUP", `${proxyGroupElement}`);
+  }
+
+  buildCountryFlag() {
+    const proxyBankUrl = this.url.searchParams.get("proxy-list");
+    const flagList = [];
+    for (const proxy of cachedProxyList) flagList.push(proxy.country);
+    let flagElement = "";
+    for (const flag of new Set(flagList)) {
+      flagElement += `<a href="/sub?cc=${flag}${proxyBankUrl ? "&proxy-list=" + proxyBankUrl : ""}" class="py-1"><img width=20 src="https://hatscripts.github.io/circle-flags/flags/${(flag || "xx").toLowerCase()}.svg" /></a>`;
+    }
+    this.html = this.html.replaceAll("PLACEHOLDER_BENDERA_NEGARA", flagElement);
+  }
+
+  addPageButton(text, link, isDisabled) {
+    const pageButton = `<li><button ${isDisabled ? "disabled" : ""} class="px-3 py-1 bg-amber-400 border-2 border-neutral-800 rounded" onclick=navigateTo('${link}')>${text}</button></li>`;
+    this.html = this.html.replaceAll("PLACEHOLDER_PAGE_BUTTON", `${pageButton}\nPLACEHOLDER_PAGE_BUTTON`);
+  }
+
+  build() {
+    this.buildProxyGroup();
+    this.buildCountryFlag();
+    this.html = this.html.replaceAll("PLACEHOLDER_API_READY", isApiReady ? "block" : "hidden");
+    return this.html.replaceAll(/PLACEHOLDER_\w+/gim, "");
+  }
 }
