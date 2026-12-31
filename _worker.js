@@ -7,9 +7,9 @@ const DEFAULT_ROOT_DOMAIN = "workers.dev";
 const DEFAULT_SERVICE_NAME = "v2";
 const CONFIG_VMESS_UUID = "07f73505-a0c1-59a8-a2cf-849ebbeb5c96"; // UUID wajib sama untuk VMess
 
-const PROXY_BANK_URL = "https://githubusercontent.com";
-const KV_PROXY_URL = "https://githubusercontent.com";
-const CONVERTER_URL = "https://foolvpn.me";
+const PROXY_BANK_URL = "https://raw.githubusercontent." + "com/FoolVPN-ID/Nautica/main/proxyList.txt";
+const KV_PROXY_URL = "https://raw.githubusercontent." + "com/FoolVPN-ID/Nautica/main/kvProxyList.json";
+const CONVERTER_URL = "https://api.foolvpn." + "me/convert";
 const DNS_PORT = 53;
 const PROXY_PER_PAGE = 20;
 
