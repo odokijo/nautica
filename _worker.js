@@ -206,7 +206,7 @@ export default {
         return new Response(null, { status: 204, headers: CORS_HEADER_OPTIONS });
       }
 
-         // ---- CEK STATUS PROXY LANGSUNG VIA CLOUDFLARE SOCKETS ----
+               // ---- CEK STATUS PROXY LANGSUNG VIA CLOUDFLARE SOCKETS ----
       if (url.pathname === "/check") {
         const target = url.searchParams.get("target") || "";
         const [ip, port] = target.split(":");
@@ -221,23 +221,27 @@ export default {
         const startTime = Date.now();
 
         try {
-          const socket = connect({ hostname: ip.trim(), port: targetPort });
+          // Gunakan secureTransport: "on" jika port 443/8443 agar TLS handshake berhasil
+          const useTLS = [443, 8443, 2053, 2083, 2087, 2096].includes(targetPort);
+          const socket = connect(
+            { hostname: ip.trim(), port: targetPort },
+            useTLS ? { secureTransport: "on", allowHalfOpen: false } : undefined
+          );
+
           const writer = socket.writable.getWriter();
           const reader = socket.readable.getReader();
 
-          // Kirim permintaan HTTP ringan untuk menguji apakah proxy meneruskan trafik
           const httpReq =
             "GET /cdn-cgi/trace HTTP/1.1\r\n" +
             "Host: 1.1.1.1\r\n" +
-            "User-Agent: Cloudflare-Worker-Check\r\n" +
+            "User-Agent: Mozilla/5.0\r\n" +
             "Connection: close\r\n\r\n";
 
           await writer.write(new TextEncoder().encode(httpReq));
           writer.releaseLock();
 
-          // Batasi waktu tunggu maksimal 3.5 detik agar tidak menggantung
           const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error("Timeout")), 3500)
+            setTimeout(() => reject(new Error("Timeout")), 4000)
           );
 
           const { value } = await Promise.race([reader.read(), timeoutPromise]);
@@ -245,13 +249,10 @@ export default {
           await socket.close();
 
           const latency = Date.now() - startTime;
-          const responseText = value ? new TextDecoder().decode(value) : "";
-
-          // Jika mendapat balasan HTTP dari server tujuan, proxy aktif
-          const isAlive = responseText.includes("HTTP/1.1") || responseText.includes("ip=");
+          const isAlive = value && value.byteLength > 0;
 
           return new Response(
-            JSON.stringify({ proxyip: isAlive, latency: isAlive ? latency : 0 }),
+            JSON.stringify({ proxyip: Boolean(isAlive), latency: isAlive ? latency : 0 }),
             { headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" } }
           );
         } catch (e) {
@@ -260,7 +261,6 @@ export default {
           });
         }
       }
-
 
       // ---- 1. CEK IP KLIEN (/api/v1/myip) ----
       if (url.pathname === "/api/v1/myip" || url.pathname === "/api/v1/myip/") {
@@ -641,7 +641,7 @@ async function isVMess(buffer, vmessUuid) {
     const auth_id = buffer.subarray(0, 16);
     const len_encrypted = buffer.subarray(16, 34);
     const nonce = buffer.subarray(34, 42);
-    const key = md5(uuidBytes, str2arr("c48619fe-8f02-49e0-b9e9-edf763e17e21"));
+    const key = md5(uuidBytes, str2arr("89b64978-6244-4bf3-bf64-67ade4ce5c8f"));
     const header_length_key = kdf(key, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_LENGTH_AEAD_KEY, auth_id, nonce]).subarray(0, 16);
     const header_length_nonce = kdf(key, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_LENGTH_AEAD_IV, auth_id, nonce]).subarray(0, 12);
     const decryptedLen = await aesGcmDecrypt(header_length_key, header_length_nonce, len_encrypted, auth_id);
@@ -663,7 +663,7 @@ async function parseP4Header(buffer, vmessUuid) {
   if (remaining.length < 8) throw new Error("Data too short for VMess Nonce");
   const nonce = remaining.subarray(0, 8);
   remaining = remaining.subarray(8);
-  const key = md5(uuidBytes, str2arr("c48619fe-8f02-49e0-b9e9-edf763e17e21"));
+  const key = md5(uuidBytes, str2arr("d342d11e-d424-4583-b36e-524ab1f0afa4"));
   const mainKey = key;
   const header_length_key = kdf(key, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_LENGTH_AEAD_KEY, auth_id, nonce]).subarray(0, 16);
   const header_length_nonce = kdf(key, [KDFSALT_CONST_VMESS_HEADER_PAYLOAD_LENGTH_AEAD_IV, auth_id, nonce]).subarray(0, 12);
@@ -851,13 +851,18 @@ function parseP1Header(buffer) {
 // WEBSOCKET & TCP/UDP OUTBOUND HANDLER
 // ============================================================
 async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry, log) {
-  let header = responseHeader, hasIncomingData = false;
-  await remoteSocket.readable
-    .pipeTo(
+  let header = responseHeader;
+  let hasIncomingData = false;
+
+  try {
+    await remoteSocket.readable.pipeTo(
       new WritableStream({
         async write(chunk, controller) {
           hasIncomingData = true;
-          if (webSocket.readyState !== WS_READY_STATE_OPEN) controller.error("webSocket closed");
+          if (webSocket.readyState !== WS_READY_STATE_OPEN) {
+            controller.error("webSocket closed");
+            return;
+          }
           if (header) {
             webSocket.send(await new Blob([header, chunk]).arrayBuffer());
             header = null;
@@ -869,18 +874,22 @@ async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry, 
           log("remoteConnection readable closed, hasData: " + hasIncomingData);
         },
         abort(reason) {
-          console.error("remoteConnection abort", reason);
+          log("remoteConnection abort: " + reason);
         },
       })
-    )
-    .catch((error) => {
-      console.error("remoteSocketToWS error", error.stack || error);
-      safeCloseWebSocket(webSocket);
-    });
-  if (!hasIncomingData && retry) {
-    log("retrying");
-    retry();
+    );
+  } catch (error) {
+    log("remoteSocketToWS error: " + (error.message || error));
   }
+
+  // Jika belum ada data masuk dari koneksi direct dan fungsi retry tersedia, coba lewat ProxyIP
+  if (!hasIncomingData && retry) {
+    log("retrying via proxyIP...");
+    await retry();
+    return;
+  }
+
+  safeCloseWebSocket(webSocket);
 }
 
 async function handleTCPOutbound(remoteSocket, addressRemote, portRemote, rawClientData, webSocket, responseHeader, log, targetProxyIP) {
@@ -896,13 +905,13 @@ async function handleTCPOutbound(remoteSocket, addressRemote, portRemote, rawCli
 
   async function retryWithProxy() {
     if (!targetProxyIP) {
+      log("No targetProxyIP provided, closing WS");
       safeCloseWebSocket(webSocket);
       return;
     }
     const [pHost, pPort] = targetProxyIP.split(/[:=-]/);
     try {
-      const tcpSocket = await connectAndWrite(pHost, parseInt(pPort, 10) || portRemote);
-      tcpSocket.closed.catch(() => {}).finally(() => safeCloseWebSocket(webSocket));
+      const tcpSocket = await connectAndWrite(pHost.trim(), parseInt(pPort, 10) || portRemote);
       await remoteSocketToWS(tcpSocket, webSocket, responseHeader, null, log);
     } catch (e) {
       log("retryWithProxy failed: " + e.message);
@@ -914,9 +923,11 @@ async function handleTCPOutbound(remoteSocket, addressRemote, portRemote, rawCli
     const tcpSocket = await connectAndWrite(addressRemote, portRemote);
     await remoteSocketToWS(tcpSocket, webSocket, responseHeader, retryWithProxy, log);
   } catch (err) {
+    log("Direct connect failed, trying proxy: " + err.message);
     await retryWithProxy();
   }
 }
+
 
 function base64ToArrayBuffer(base64Str) {
   if (!base64Str) return { error: null };
@@ -1011,9 +1022,20 @@ function safeCloseWebSocket(socket) {
 }
 
 async function websocketHandler(request, vmessUuid, targetProxyIP) {
-  const webSocketPair = new WebSocketPair();
-  const [client, webSocket] = Object.values(webSocketPair);
-  webSocket.accept();
+  // ... (biarkan kode atasnya sama persis seperti di file Anda) ...
+
+          handleTCPOutbound(
+            remoteSocketWrapper,
+            protocolHeader.addressRemote,
+            protocolHeader.portRemote,
+            protocolHeader.rawClientData,
+            webSocket,
+            protocolHeader.version,
+            log,
+            targetProxyIP
+          );
+        },
+        // ... (biarkan kode bawahnya sama persis) ...
 
   let addressLog = "", portLog = "";
   const log = (info, event) => console.log("[" + addressLog + ":" + portLog + "] " + info, event || "");
