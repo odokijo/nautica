@@ -1,12 +1,11 @@
 import { connect } from "cloudflare:sockets";
 
 // ============================================================
-// KONFIGURASI UTAMA (FOOLVPN PROXY BANK)
+// KONFIGURASI UTAMA (FOOLVPN PROXY BANK - KV & RAW)
 // ============================================================
 const DEFAULT_ROOT_DOMAIN = "workers.dev";
 const DEFAULT_SERVICE_NAME = "v2";
 
-// Sumber daftar proxy aktif otomatis dari repositori FoolVPN Nautica
 const PROXY_BANK_URL = "https://raw.githubusercontent." + "com/FoolVPN-ID/Nautica/main/proxyList.txt";
 const KV_PROXY_URL = "https://raw.githubusercontent." + "com/FoolVPN-ID/Nautica/main/kvProxyList.json";
 const CONVERTER_URL = "https://api.foolvpn." + "me/convert";
@@ -14,8 +13,7 @@ const DNS_SERVER_ADDRESS = "8.8.8.8";
 const DNS_SERVER_PORT = 53;
 const PROXY_PER_PAGE = 20;
 
-// Hanya 3 protokol (VMess, VLESS, Trojan) dengan TLS (443) dan NTLS (80)
-const PORTS = [443, 80];
+const PORTS =;
 const PROTOCOLS = ["vmess", "vless", "trojan"];
 
 const CORS_HEADER_OPTIONS = {
@@ -28,7 +26,6 @@ const CORS_HEADER_OPTIONS = {
 let rootDomain = DEFAULT_ROOT_DOMAIN;
 let serviceName = DEFAULT_SERVICE_NAME;
 let APP_DOMAIN = `${serviceName}.${rootDomain}`;
-let proxyIP = "";
 let cachedProxyList = [];
 
 // ============================================================
@@ -74,29 +71,71 @@ function getActualHost(request) {
 }
 
 // ============================================================
-// PENGAMBIL DAFTAR PROXY AKTIF (FOOLVPN)
+// PENGAMBIL DAFTAR PROXY AKTIF (PRIORITAS KV JSON -> TXT)
 // ============================================================
-async function getProxyList(proxyBankUrl = PROXY_BANK_URL) {
+async function getProxyList(proxyBankUrl = PROXY_BANK_URL, kvProxyUrl = KV_PROXY_URL) {
+  const combinedMap = new Map();
+
+  // 1. Ambil daftar terkurasi dari kvProxyList.json (Auto-Update Nautica)
   try {
-    const res = await fetch(proxyBankUrl, { cf: { cacheTtl: 120, cacheEverything: true } });
-    if (res.status === 200) {
-      const text = (await res.text()) || "";
-      cachedProxyList = text
-        .split("\n")
-        .filter(Boolean)
-        .map((entry) => {
-          const [proxyIPx, proxyPort, country, org] = entry.split(",");
-          return {
-            proxyIP: (proxyIPx || "").trim(),
-            proxyPort: (proxyPort || "").trim(),
-            country: (country || "XX").trim(),
-            org: (org || "Unknown Org").trim(),
-          };
-        })
-        .filter((p) => p.proxyIP && p.proxyPort && /^\d+$/.test(p.proxyPort));
+    const kvRes = await fetch(kvProxyUrl, { cf: { cacheTtl: 60, cacheEverything: true } });
+    if (kvRes.status === 200) {
+      const kvData = await kvRes.json();
+      for (const [countryCode, ipPortList] of Object.entries(kvData)) {
+        if (!Array.isArray(ipPortList)) continue;
+        for (const item of ipPortList) {
+          const [ip, port] = String(item).split(":");
+          if (ip && port && /^\d+$/.test(port.trim())) {
+            const key = `${ip.trim()}:${port.trim()}`;
+            combinedMap.set(key, {
+              proxyIP: ip.trim(),
+              proxyPort: port.trim(),
+              country: (countryCode || "XX").trim().toUpperCase(),
+              org: `Nautica ${countryCode.toUpperCase()}`,
+            });
+          }
+        }
+      }
     }
   } catch (e) {
-    console.error("Gagal mengambil daftar proxy:", e.message);
+    console.error("Gagal memuat kvProxyList.json:", e.message);
+  }
+
+  // 2. Lengkapi nama ISP/Org & daftar cadangan dari proxyList.txt
+  try {
+    const res = await fetch(proxyBankUrl, { cf: { cacheTtl: 60, cacheEverything: true } });
+    if (res.status === 200) {
+      const text = (await res.text()) || "";
+      const lines = text.split("\n").filter(Boolean);
+      for (const entry of lines) {
+        const [proxyIPx, proxyPort, country, org] = entry.split(",");
+        const ip = (proxyIPx || "").trim();
+        const port = (proxyPort || "").trim();
+        if (ip && port && /^\d+$/.test(port)) {
+          const key = `${ip}:${port}`;
+          const cc = (country || "XX").trim().toUpperCase();
+          const orgName = (org || "Unknown Org").trim();
+          if (combinedMap.has(key)) {
+            const existing = combinedMap.get(key);
+            existing.org = orgName;
+            existing.country = cc || existing.country;
+          } else if (combinedMap.size === 0) {
+            combinedMap.set(key, {
+              proxyIP: ip,
+              proxyPort: port,
+              country: cc,
+              org: orgName,
+            });
+          }
+        }
+      }
+    }
+  } catch (e) {
+    console.error("Gagal memuat proxyList.txt:", e.message);
+  }
+
+  if (combinedMap.size > 0) {
+    cachedProxyList = Array.from(combinedMap.values());
   }
   return cachedProxyList;
 }
@@ -116,7 +155,6 @@ function generateAccountLinks(uuid, actualHost, proxy, indexLabel = 1) {
 
     for (const protocol of PROTOCOLS) {
       if (protocol === "vmess") {
-        // Format JSON standar VMess (V2RayN / Nekobox / Clash)
         const vmessConfig = {
           v: "2",
           ps: remarks,
@@ -132,13 +170,8 @@ function generateAccountLinks(uuid, actualHost, proxy, indexLabel = 1) {
           tls: isTLS ? "tls" : "",
           sni: isTLS ? actualHost : "",
         };
-        // Ganti baris ini:
-// links.push("vmess://" + btoa(JSON.stringify(vmessConfig)));
-
-// Menjadi:
-links.push("vmess://" + encodeBase64UTF8(JSON.stringify(vmessConfig)));
- } else {
-        // Format URI standar untuk VLESS dan Trojan
+        links.push("vmess://" + encodeBase64UTF8(JSON.stringify(vmessConfig)));
+      } else {
         const uri = new URL(`${protocol}://${uuid}@${actualHost}:${port}`);
         uri.searchParams.set("encryption", "none");
         uri.searchParams.set("type", "ws");
@@ -164,6 +197,7 @@ export default {
     try {
       env = env || {};
       const proxyBankUrl = env.PROXY_BANK_URL || PROXY_BANK_URL;
+      const kvProxyUrl = env.KV_PROXY_URL || KV_PROXY_URL;
       const url = new URL(request.url);
 
       applyHost(request.headers.get("Host"), env);
@@ -197,7 +231,7 @@ export default {
           });
         }
       }
-      
+
       // ---- 1. CEK IP KLIEN (/api/v1/myip) ----
       if (url.pathname === "/api/v1/myip" || url.pathname === "/api/v1/myip/") {
         const clientIP = request.headers.get("cf-connecting-ip") || "unknown";
@@ -214,52 +248,54 @@ export default {
         );
       }
 
-           // ---- 2. ROUTING KONEKSI WEBSOCKET (TUNNEL) ----
+      // ---- 2. ROUTING KONEKSI WEBSOCKET (TUNNEL) ----
       if (request.headers.get("Upgrade") === "websocket") {
         const path = url.pathname;
+        let selectedProxy = "";
 
         // 1. Routing langsung /IP-PORT (contoh: /103.193.179.158-443)
         const ipPortMatch = path.match(/^\/(\d+\.\d+\.\d+\.\d+)[:=-](\d+)$/);
         if (ipPortMatch) {
-          proxyIP = `${ipPortMatch[1]}:${ipPortMatch[2]}`;
-          return await websocketHandler(request);
+          selectedProxy = `${ipPortMatch[1]}:${ipPortMatch[2]}`;
+          return await websocketHandler(request, selectedProxy);
         }
 
-           // 2. Routing per negara (contoh: /ID, /SG1, /JP2)
+        // 2. Routing per negara (contoh: /ID, /SG, /SG2)
         const countryMatch = path.match(/^\/([A-Z]{2})(\d+)?$/i);
         if (countryMatch) {
           const countryCode = countryMatch[1].toUpperCase();
-          const index = countryMatch[2] ? parseInt(countryMatch[2], 10) - 1 : 0;
-          const proxies = await getProxyList(proxyBankUrl);
+          const proxies = await getProxyList(proxyBankUrl, kvProxyUrl);
           const filtered = proxies.filter((p) => p.country === countryCode);
           if (!filtered.length) return new Response(`Proxy ${countryCode} kosong`, { status: 404 });
-          const selected = filtered[index] || filtered[0];
-          proxyIP = `${selected.proxyIP}:${selected.proxyPort}`;
-          return await websocketHandler(request);
+          const selected = countryMatch[2]
+            ? filtered[parseInt(countryMatch[2], 10) - 1] || filtered[0]
+            : filtered[Math.floor(Math.random() * filtered.length)];
+          selectedProxy = `${selected.proxyIP}:${selected.proxyPort}`;
+          return await websocketHandler(request, selectedProxy);
         }
 
         // 3. Routing acak semua negara (/ALL atau /PUTAR)
         if (/^\/(ALL|PUTAR)(\d+)?$/i.test(path)) {
-          const proxies = await getProxyList(proxyBankUrl);
+          const proxies = await getProxyList(proxyBankUrl, kvProxyUrl);
           if (!proxies.length) return new Response("Daftar proxy kosong", { status: 404 });
           const selected = proxies[Math.floor(Math.random() * proxies.length)];
-          proxyIP = `${selected.proxyIP}:${selected.proxyPort}`;
-          return await websocketHandler(request);
+          selectedProxy = `${selected.proxyIP}:${selected.proxyPort}`;
+          return await websocketHandler(request, selectedProxy);
         }
 
         return new Response("Path WebSocket tidak valid", { status: 400 });
       }
 
       // ---- 3. HALAMAN WEB GENERATOR (/sub atau /sub/0) ----
-
       if (url.pathname.startsWith("/sub")) {
         const pageMatch = url.pathname.match(/^\/sub\/(\d+)$/);
         const page = parseInt(pageMatch ? pageMatch[1] : "0", 10);
         const actualHost = getActualHost(request);
         const countryFilter = url.searchParams.get("cc")?.toUpperCase().split(",");
         const searchQuery = (url.searchParams.get("q") || "").trim().toLowerCase();
+        const isShuffle = url.searchParams.get("shuffle") === "1";
 
-        let proxyList = await getProxyList(proxyBankUrl);
+        let proxyList = [...(await getProxyList(proxyBankUrl, kvProxyUrl))];
         if (countryFilter) {
           proxyList = proxyList.filter((p) => countryFilter.includes(p.country));
         }
@@ -271,8 +307,11 @@ export default {
               p.proxyIP.includes(searchQuery)
           );
         }
+        if (isShuffle) {
+          shuffleArray(proxyList);
+        }
 
-        return new Response(buildWebUI(actualHost, proxyList, page, searchQuery), {
+        return new Response(buildWebUI(actualHost, proxyList, page, searchQuery, isShuffle), {
           status: 200,
           headers: { "Content-Type": "text/html;charset=utf-8" },
         });
@@ -288,7 +327,7 @@ export default {
         const actualHost = getActualHost(request);
         const bugDomain = url.searchParams.get("domain") || actualHost;
 
-        let proxyList = await getProxyList(proxyBankUrl);
+        let proxyList = [...(await getProxyList(proxyBankUrl, kvProxyUrl))];
         if (filterCC.length) {
           proxyList = proxyList.filter((p) => filterCC.includes(p.country));
         }
@@ -317,7 +356,7 @@ export default {
           }
         }
 
-                if (filterFormat === "v2ray") {
+        if (filterFormat === "v2ray") {
           return new Response(encodeBase64UTF8(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
         }
 
@@ -331,7 +370,6 @@ export default {
 
         return new Response(result.join("\n"), { headers: CORS_HEADER_OPTIONS });
       }
-
 
       // ---- 5. HALAMAN UTAMA (REDIRECT KE /sub) ----
       if (url.pathname === "/") {
@@ -352,7 +390,7 @@ export default {
 // ============================================================
 // WEBSOCKET & PROTOKOL PARSER (VMESS, VLESS, TROJAN)
 // ============================================================
-async function websocketHandler(request) {
+async function websocketHandler(request, targetProxyIP) {
   const webSocketPair = new WebSocketPair();
   const [client, server] = Object.values(webSocketPair);
   server.accept();
@@ -375,7 +413,6 @@ async function websocketHandler(request) {
             return;
           }
 
-          // Deteksi otomatis protokol dari paket pertama
           const parsed = await parseProtocolHeader(chunk);
           if (parsed.hasError) {
             throw new Error(parsed.message);
@@ -397,7 +434,8 @@ async function websocketHandler(request) {
             parsed.portRemote,
             parsed.rawClientData,
             server,
-            parsed.version
+            parsed.version,
+            targetProxyIP
           );
         },
         close() {},
@@ -544,11 +582,20 @@ function parseTrojanHeader(buffer) {
   const portIndex = addressIndex + addressLength;
   const portRemote = view.getUint16(portIndex);
 
+  let payloadOffset = portIndex + 2;
+  if (
+    socks5Data.byteLength >= payloadOffset + 2 &&
+    view.getUint8(payloadOffset) === 0x0d &&
+    view.getUint8(payloadOffset + 1) === 0x0a
+  ) {
+    payloadOffset += 2;
+  }
+
   return {
     hasError: false,
     addressRemote: addressValue,
     portRemote,
-    rawClientData: socks5Data.slice(portIndex + 4),
+    rawClientData: socks5Data.slice(payloadOffset),
     version: null,
     isUDP: cmd === 3,
   };
@@ -601,7 +648,7 @@ async function parseVmessHeader(buffer) {
 // ============================================================
 // KONEKSI TCP & UDP OUTBOUND (FALLBACK KE PROXYIP)
 // ============================================================
-async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawClientData, wsServer, responseHeader) {
+async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawClientData, wsServer, responseHeader, targetProxyIP) {
   async function connectAndWrite(address, port) {
     const tcpSocket = connect({ hostname: address, port: Number(port) });
     remoteSocket.value = tcpSocket;
@@ -612,15 +659,23 @@ async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawCli
   }
 
   async function retryWithProxyIP() {
-    const [pHost, pPort] = proxyIP.split(":");
-    const tcpSocket = await connectAndWrite(pHost || addressRemote, pPort || portRemote);
-    tcpSocket.closed.catch(() => {}).finally(() => safeCloseWebSocket(wsServer));
-    pipeRemoteToWebSocket(tcpSocket, wsServer, responseHeader, null);
+    const [pHost, pPort] = (targetProxyIP || "").split(":");
+    if (!pHost) {
+      safeCloseWebSocket(wsServer);
+      return;
+    }
+    try {
+      const tcpSocket = await connectAndWrite(pHost, pPort || portRemote);
+      tcpSocket.closed.catch(() => {}).finally(() => safeCloseWebSocket(wsServer));
+      await pipeRemoteToWebSocket(tcpSocket, wsServer, responseHeader, null);
+    } catch (e) {
+      safeCloseWebSocket(wsServer);
+    }
   }
 
   try {
     const tcpSocket = await connectAndWrite(addressRemote, portRemote);
-    pipeRemoteToWebSocket(tcpSocket, wsServer, responseHeader, retryWithProxyIP);
+    await pipeRemoteToWebSocket(tcpSocket, wsServer, responseHeader, retryWithProxyIP);
   } catch (err) {
     await retryWithProxyIP();
   }
@@ -630,8 +685,8 @@ async function pipeRemoteToWebSocket(remoteSocket, wsServer, responseHeader, ret
   let headerSent = false;
   let hasIncomingData = false;
 
-  await remoteSocket.readable
-    .pipeTo(
+  try {
+    await remoteSocket.readable.pipeTo(
       new WritableStream({
         async write(chunk) {
           hasIncomingData = true;
@@ -654,13 +709,21 @@ async function pipeRemoteToWebSocket(remoteSocket, wsServer, responseHeader, ret
           safeCloseWebSocket(wsServer);
         },
         abort() {
+          if (!hasIncomingData && retryFn) {
+            retryFn();
+            return;
+          }
           safeCloseWebSocket(wsServer);
         },
       })
-    )
-    .catch(() => {
-      safeCloseWebSocket(wsServer);
-    });
+    );
+  } catch (e) {
+    if (!hasIncomingData && retryFn) {
+      await retryFn();
+      return;
+    }
+    safeCloseWebSocket(wsServer);
+  }
 }
 
 async function handleUDPOutBound(wsServer, rawClientData, responseHeader) {
@@ -738,11 +801,21 @@ function shuffleArray(array) {
   }
 }
 
-function buildWebUI(actualHost, proxyList, page, searchQuery = "") {
+function buildWebUI(actualHost, proxyList, page, searchQuery = "", isShuffle = false) {
   const startIndex = PROXY_PER_PAGE * page;
   const totalPages = Math.max(1, Math.ceil(proxyList.length / PROXY_PER_PAGE));
   const uuid = crypto.randomUUID();
-  const querySuffix = searchQuery ? `?q=${encodeURIComponent(searchQuery)}` : "";
+  const params = new URLSearchParams();
+  if (searchQuery) params.set("q", searchQuery);
+  if (isShuffle) params.set("shuffle", "1");
+  const querySuffix = params.toString() ? `?${params.toString()}` : "";
+
+  const shuffleParams = new URLSearchParams();
+  if (searchQuery) shuffleParams.set("q", searchQuery);
+  shuffleParams.set("shuffle", "1");
+  const shuffleUrl = `/sub/0?${shuffleParams.toString()}`;
+
+  const autoRotateVlessSG = `vless://${uuid}@${actualHost}:443?encryption=none&type=ws&host=${actualHost}&path=%2FSG&security=tls&sni=${actualHost}#Auto-Rotate-SG-TLS`;
 
   let cardsHtml = "";
   for (let i = startIndex; i < startIndex + PROXY_PER_PAGE; i++) {
@@ -761,7 +834,7 @@ function buildWebUI(actualHost, proxyList, page, searchQuery = "") {
       .join("");
 
     cardsHtml += `
-      <div class="bg-slate-800 border border-slate-700 rounded-xl p-4 shadow flex flex-col justify-between">
+      <div class="proxy-card bg-slate-800 border border-slate-700 rounded-xl p-4 shadow flex flex-col justify-between" data-status="checking">
         <div>
           <div class="flex justify-between items-center mb-2 gap-2">
             <span class="font-semibold text-base">${getFlagEmoji(proxy.country)} ${proxy.org}</span>
@@ -770,8 +843,8 @@ function buildWebUI(actualHost, proxyList, page, searchQuery = "") {
           <div class="flex flex-wrap gap-2 mt-3">${buttonsHtml}</div>
         </div>
         <div class="mt-4 pt-3 border-t border-slate-700/70 flex items-center justify-between">
-          <button type="button" onclick="checkProxyStatus(this, '${targetIpPort}')" class="w-full py-2 px-3 text-xs font-semibold rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 transition cursor-pointer">
-            Cek Status Proxy
+          <button type="button" data-target="${targetIpPort}" onclick="checkProxyStatus(this, '${targetIpPort}')" class="status-btn w-full py-2 px-3 text-xs font-semibold rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 transition cursor-pointer">
+            Menunggu Cek...
           </button>
         </div>
       </div>`;
@@ -790,16 +863,16 @@ function buildWebUI(actualHost, proxyList, page, searchQuery = "") {
     <header class="mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-800 pb-4">
       <div>
         <h1 class="text-2xl font-bold text-blue-400">Cloudflare Worker Proxy</h1>
-        <p class="text-sm text-slate-400">Sumber Proxy: FoolVPN • Total Tersedia: ${proxyList.length} • Halaman ${page + 1}/${totalPages}</p>
+        <p class="text-sm text-slate-400">Sumber: Nautica KV • Total: ${proxyList.length} • Hal ${page + 1}/${totalPages} • <span id="activeCount" class="text-emerald-400 font-semibold">Aktif: 0</span></p>
       </div>
-      <div class="flex gap-2">
-        <a href="/api/v1/sub?cc=ID,SG&format=raw" target="_blank" class="px-3 py-2 text-xs bg-emerald-600 hover:bg-emerald-500 rounded-lg font-medium">API Raw (ID/SG)</a>
-        <a href="/api/v1/sub?cc=ID,SG&format=clash" target="_blank" class="px-3 py-2 text-xs bg-purple-600 hover:bg-purple-500 rounded-lg font-medium">API Clash</a>
+      <div class="flex flex-wrap gap-2">
+        <a href="${shuffleUrl}" class="px-3 py-2 text-xs bg-amber-600 hover:bg-amber-500 rounded-lg font-bold text-white">Acak Proxy Hidup</a>
+        <button type="button" data-link="${autoRotateVlessSG}" onclick="copyFromBtn(this)" class="px-3 py-2 text-xs bg-sky-600 hover:bg-sky-500 rounded-lg font-bold text-white cursor-pointer">Salin Auto-SG</button>
+        <button type="button" id="toggleDeadBtn" onclick="toggleDeadProxies()" class="px-3 py-2 text-xs bg-slate-700 hover:bg-slate-600 rounded-lg font-medium cursor-pointer">Tampilkan yang Mati</button>
       </div>
     </header>
 
-    <!-- KOLOM PENCARIAN PROXY -->
-    <form action="/sub/0" method="GET" class="mb-6 flex flex-col sm:flex-row gap-3">
+    <form action="/sub/0" method="GET" class="mb-4 flex flex-col sm:flex-row gap-3">
       <input
         type="text"
         name="q"
@@ -810,12 +883,24 @@ function buildWebUI(actualHost, proxyList, page, searchQuery = "") {
       <button type="submit" class="px-8 py-3.5 text-base font-bold rounded-xl bg-blue-600 hover:bg-blue-500 text-white transition cursor-pointer shrink-0">
         Cari Proxy
       </button>
-      ${searchQuery ? `<a href="/sub" class="px-5 py-3.5 text-base font-semibold rounded-xl bg-slate-700 hover:bg-slate-600 text-center text-slate-200 shrink-0">Reset</a>` : ""}
+      ${searchQuery || isShuffle ? `<a href="/sub" class="px-5 py-3.5 text-base font-semibold rounded-xl bg-slate-700 hover:bg-slate-600 text-center text-slate-200 shrink-0">Reset</a>` : ""}
     </form>
 
-    <main class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div id="scanNotice" class="mb-4 text-xs text-amber-300 bg-amber-950/50 border border-amber-800/50 rounded-lg px-4 py-2.5">
+      Sedang memindai status proxy secara otomatis... Proxy yang mati (OFF) otomatis disembunyikan.
+    </div>
+
+    <main id="proxyGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
       ${cardsHtml || "<p class='text-slate-400 col-span-2 text-center py-8'>Tidak ada proxy yang cocok dengan pencarian Anda.</p>"}
     </main>
+
+    <div id="noActiveMsg" class="hidden text-center py-10 bg-slate-800/60 border border-slate-700 rounded-xl mt-4">
+      <p class="mb-3 text-slate-300">Semua proxy di halaman ini sedang mati (OFF).</p>
+      <div class="flex justify-center gap-3">
+        <a href="${shuffleUrl}" class="inline-block px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white text-sm font-bold rounded-lg">Acak Ulang Proxy</a>
+        <a href="/sub/${page + 1}${querySuffix}" class="inline-block px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded-lg">Halaman Berikutnya →</a>
+      </div>
+    </div>
 
     <footer class="mt-8 flex justify-between items-center text-sm">
       <a href="/sub/${Math.max(0, page - 1)}${querySuffix}" class="px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg hover:bg-slate-700 ${page === 0 ? "pointer-events-none opacity-40" : ""}">← Sebelumnya</a>
@@ -825,18 +910,22 @@ function buildWebUI(actualHost, proxyList, page, searchQuery = "") {
   </div>
 
   <script>
+    let showDead = false;
+    let activeCount = 0;
+    let checkedCount = 0;
+
     function copyFromBtn(btn) {
       const text = btn.getAttribute("data-link");
       const origText = btn.innerText;
 
       function onSuccess() {
         btn.innerText = "Tersalin!";
-        btn.classList.remove("bg-blue-600");
+        btn.classList.remove("bg-blue-600", "bg-sky-600");
         btn.classList.add("bg-emerald-600");
         setTimeout(() => {
           btn.innerText = origText;
           btn.classList.remove("bg-emerald-600");
-          btn.classList.add("bg-blue-600");
+          btn.classList.add(origText.includes("Auto") ? "bg-sky-600" : "bg-blue-600");
         }, 1200);
       }
 
@@ -864,33 +953,87 @@ function buildWebUI(actualHost, proxyList, page, searchQuery = "") {
       document.body.removeChild(textarea);
     }
 
-    async function checkProxyStatus(btn, target) {
+    function toggleDeadProxies() {
+      showDead = !showDead;
+      const btn = document.getElementById("toggleDeadBtn");
+      btn.innerText = showDead ? "Sembunyikan yang Mati" : "Tampilkan yang Mati";
+      document.querySelectorAll(".proxy-card[data-status='dead']").forEach(card => {
+        card.style.display = showDead ? "flex" : "none";
+      });
+    }
+
+    async function checkProxyStatus(btn, target, isAuto = false) {
+      const card = btn.closest(".proxy-card");
       btn.disabled = true;
       btn.innerText = "Mengecek...";
-      btn.className = "w-full py-2 px-3 text-xs font-semibold rounded-lg bg-amber-600 text-white cursor-wait";
+      btn.className = "status-btn w-full py-2 px-3 text-xs font-semibold rounded-lg bg-amber-600 text-white cursor-wait";
 
       try {
         const res = await fetch("/check?target=" + encodeURIComponent(target));
         const data = await res.json();
         if (data.proxyip) {
           btn.innerText = "ON (" + data.latency + " ms)";
-          btn.className = "w-full py-2 px-3 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer";
+          btn.className = "status-btn w-full py-2 px-3 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer";
+          if (card) {
+            if (isAuto && card.dataset.status !== "alive") {
+              activeCount++;
+              document.getElementById("activeCount").innerText = "Aktif: " + activeCount;
+            }
+            card.dataset.status = "alive";
+            card.style.display = "flex";
+          }
         } else {
           btn.innerText = "OFF (Dead)";
-          btn.className = "w-full py-2 px-3 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer";
+          btn.className = "status-btn w-full py-2 px-3 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer";
+          if (card) {
+            card.dataset.status = "dead";
+            if (!showDead) card.style.display = "none";
+          }
         }
       } catch (e) {
         btn.innerText = "OFF (Dead)";
-        btn.className = "w-full py-2 px-3 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer";
+        btn.className = "status-btn w-full py-2 px-3 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-500 text-white cursor-pointer";
+        if (card) {
+          card.dataset.status = "dead";
+          if (!showDead) card.style.display = "none";
+        }
       } finally {
         btn.disabled = false;
+        if (isAuto) {
+          checkedCount++;
+          const totalBtns = document.querySelectorAll(".status-btn").length;
+          if (checkedCount >= totalBtns) {
+            const notice = document.getElementById("scanNotice");
+            if (notice) {
+              notice.innerText = "Pemindaian selesai! Ditemukan " + activeCount + " proxy aktif di halaman ini.";
+              notice.className = "mb-4 text-xs text-emerald-400 bg-emerald-950/50 border border-emerald-800/50 rounded-lg px-4 py-2.5";
+            }
+            if (activeCount === 0 && !showDead) {
+              document.getElementById("noActiveMsg").classList.remove("hidden");
+            }
+          }
+        }
       }
     }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      const buttons = document.querySelectorAll(".status-btn");
+      if (buttons.length === 0) {
+        const notice = document.getElementById("scanNotice");
+        if (notice) notice.style.display = "none";
+        return;
+      }
+      buttons.forEach((btn, index) => {
+        setTimeout(() => {
+          const target = btn.getAttribute("data-target");
+          checkProxyStatus(btn, target, true);
+        }, index * 120);
+      });
+    });
   </script>
 </body>
 </html>`;
 }
-
 
 function encodeBase64UTF8(str) {
   const bytes = new TextEncoder().encode(str);
