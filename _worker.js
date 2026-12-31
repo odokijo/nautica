@@ -801,51 +801,67 @@ function parseP2Header(buffer) {
   };
 }
 
+
 function parseP1Header(buffer) {
-  const dataBuffer = buffer.slice(58);
-  if (dataBuffer.byteLength < 6) return { hasError: true, message: "Invalid request data for P1" };
+  const version = new Uint8Array(buffer.slice(0, 1));
   let isUDP = false;
-  const view = new DataView(dataBuffer.buffer, dataBuffer.byteOffset, dataBuffer.byteLength);
-  const cmd = view.getUint8(0);
-  if (cmd == COMMAND_TYPES.UDP_ALT) isUDP = true;
-  else if (cmd != COMMAND_TYPES.TCP) throw new Error("Unsupported command type for P1!");
-  let addressType = view.getUint8(1);
-  let addressLength = 0, addressValueIndex = 2, addressValue = "";
+  const optLength = new Uint8Array(buffer.slice(17, 18))[0];
+  const cmd = new Uint8Array(buffer.slice(18 + optLength, 18 + optLength + 1))[0];
+  if (cmd === 1) {
+    // TCP
+  } else if (cmd === 2) {
+    isUDP = true;
+  } else {
+    return { hasError: true, message: "command " + cmd + " is not supported" };
+  }
+
+  const portIndex = 18 + optLength + 1;
+  const portRemote = new DataView(buffer.buffer, buffer.byteOffset + portIndex, 2).getUint16(0);
+
+  let addressIndex = portIndex + 2;
+  const addressType = new Uint8Array(buffer.slice(addressIndex, addressIndex + 1))[0];
+
+  let addressLength = 0;
+  let addressValueIndex = addressIndex + 1;
+  let addressValue = "";
+
   switch (addressType) {
     case ADDRESS_TYPES.IPV4:
       addressLength = 4;
-      addressValue = new Uint8Array(dataBuffer.slice(addressValueIndex, addressValueIndex + addressLength)).join(".");
+      addressValue = new Uint8Array(buffer.slice(addressValueIndex, addressValueIndex + addressLength)).join(".");
       break;
-    case ADDRESS_TYPES.DOMAIN_ALT:
-      addressLength = dataBuffer[addressValueIndex];
-      addressValueIndex += 1;
-      addressValue = arr2str(dataBuffer.slice(addressValueIndex, addressValueIndex + addressLength));
+    case ADDRESS_TYPES.DOMAIN:
+      addressLength = new Uint8Array(buffer.slice(addressValueIndex, addressValueIndex + 1))[0];
+      addressValueIndex += 1; // <-- BARIS INI YANG HILANG SEBELUMNYA
+      addressValue = new TextDecoder().decode(buffer.slice(addressValueIndex, addressValueIndex + addressLength));
       break;
     case ADDRESS_TYPES.IPV6:
       addressLength = 16;
-      const dv = new DataView(dataBuffer.slice(addressValueIndex, addressValueIndex + addressLength).buffer);
-      const ipv6 = new Array();
+      const dv = new DataView(buffer.buffer, buffer.byteOffset + addressValueIndex, 16);
+      const ipv6 = [];
       for (let i = 0; i < 8; i++) ipv6.push(dv.getUint16(i * 2).toString(16));
       addressValue = ipv6.join(":");
       break;
     default:
-      return { hasError: true, message: "Invalid addressType: " + addressType };
+      return { hasError: true, message: "invalid addressType: " + addressType };
   }
-  if (!addressValue) return { hasError: true, message: "Address is empty" };
-  const portIndex = addressValueIndex + addressLength;
-  const portBuffer = dataBuffer.slice(portIndex, portIndex + 2);
-  const portRemote = new DataView(portBuffer.buffer, portBuffer.byteOffset, 2).getUint16(0);
+
+  if (!addressValue) {
+    return { hasError: true, message: "addressValue is empty" };
+  }
+
   return {
     hasError: false,
     addressRemote: addressValue,
     addressType,
     portRemote,
-    rawDataIndex: portIndex + 4,
-    rawClientData: dataBuffer.slice(portIndex + 4),
-    version: null,
+    rawDataIndex: addressValueIndex + addressLength,
+    rawClientData: buffer.slice(addressValueIndex + addressLength),
+    version: new Uint8Array([version[0], 0]),
     isUDP,
   };
 }
+
 
 // ============================================================
 // WEBSOCKET & TCP/UDP OUTBOUND HANDLER
