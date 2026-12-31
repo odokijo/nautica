@@ -285,8 +285,7 @@ if (url.pathname.startsWith("/sub")) {
         if (filterFormat === "v2ray") {
           return new Response(encodeBase64UTF8(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
         }
-
-        }
+        
         if (["clash", "sfa", "bfr"].includes(filterFormat)) {
           const res = await fetch(CONVERTER_URL, {
             method: "POST",
