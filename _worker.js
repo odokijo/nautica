@@ -225,7 +225,7 @@ export default {
           return await websocketHandler(request);
         }
 
-        // 2. Routing per negara (contoh: /ID, /SG1, /JP2)
+           // 2. Routing per negara (contoh: /ID, /SG1, /JP2)
         const countryMatch = path.match(/^\/([A-Z]{2})(\d+)?$/i);
         if (countryMatch) {
           const countryCode = countryMatch[1].toUpperCase();
@@ -238,8 +238,7 @@ export default {
           return await websocketHandler(request);
         }
 
-
-        // Routing acak semua negara (/ALL atau /PUTAR)
+        // 3. Routing acak semua negara (/ALL atau /PUTAR)
         if (/^\/(ALL|PUTAR)(\d+)?$/i.test(path)) {
           const proxies = await getProxyList(proxyBankUrl);
           if (!proxies.length) return new Response("Daftar proxy kosong", { status: 404 });
@@ -248,17 +247,11 @@ export default {
           return await websocketHandler(request);
         }
 
-        // Routing langsung IP:Port (contoh: /103.193.179.158-443 atau /103.193.179.158:443)
-        const ipPortMatch = path.match(/^\/(.+[:=-]\d+)$/);
-        if (ipPortMatch) {
-          proxyIP = ipPortMatch[1].replace(/[=:-]/, ":");
-          return await websocketHandler(request);
-        }
-
         return new Response("Path WebSocket tidak valid", { status: 400 });
       }
 
-            // ---- 3. HALAMAN WEB GENERATOR (/sub atau /sub/0) ----
+      // ---- 3. HALAMAN WEB GENERATOR (/sub atau /sub/0) ----
+
       if (url.pathname.startsWith("/sub")) {
         const pageMatch = url.pathname.match(/^\/sub\/(\d+)$/);
         const page = parseInt(pageMatch ? pageMatch[1] : "0", 10);
