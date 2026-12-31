@@ -206,61 +206,61 @@ export default {
         return new Response(null, { status: 204, headers: CORS_HEADER_OPTIONS });
       }
 
-               // ---- CEK STATUS PROXY LANGSUNG VIA CLOUDFLARE SOCKETS ----
-      if (url.pathname === "/check") {
-        const target = url.searchParams.get("target") || "";
-        const [ip, port] = target.split(":");
-        if (!ip) {
-          return new Response(JSON.stringify({ proxyip: false }), {
-            status: 400,
-            headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" },
-          });
-        }
+        // 1. BAGIAN CEK STATUS PROXY (/check) - Mendukung TLS Port 443 & Non-TLS
+if (url.pathname === "/check") {
+  const target = url.searchParams.get("target") || "";
+  const [ip, port] = target.split(":");
+  if (!ip) {
+    return new Response(JSON.stringify({ proxyip: false }), {
+      status: 400,
+      headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" },
+    });
+  }
 
-        const targetPort = parseInt(port || "443", 10);
-        const startTime = Date.now();
+  const targetPort = parseInt(port || "443", 10);
+  const startTime = Date.now();
 
-        try {
-          // Gunakan secureTransport: "on" jika port 443/8443 agar TLS handshake berhasil
-          const useTLS = [443, 8443, 2053, 2083, 2087, 2096].includes(targetPort);
-          const socket = connect(
-            { hostname: ip.trim(), port: targetPort },
-            useTLS ? { secureTransport: "on", allowHalfOpen: false } : undefined
-          );
+  try {
+    const useTLS = [443, 8443, 2053, 2083, 2087, 2096].includes(targetPort);
+    const socket = connect(
+      { hostname: ip.trim(), port: targetPort },
+      useTLS ? { secureTransport: "on", allowHalfOpen: false } : undefined
+    );
 
-          const writer = socket.writable.getWriter();
-          const reader = socket.readable.getReader();
+    const writer = socket.writable.getWriter();
+    const reader = socket.readable.getReader();
 
-          const httpReq =
-            "GET /cdn-cgi/trace HTTP/1.1\r\n" +
-            "Host: 1.1.1.1\r\n" +
-            "User-Agent: Mozilla/5.0\r\n" +
-            "Connection: close\r\n\r\n";
+    const httpReq =
+      "GET /cdn-cgi/trace HTTP/1.1\r\n" +
+      "Host: 1.1.1.1\r\n" +
+      "User-Agent: Mozilla/5.0\r\n" +
+      "Connection: close\r\n\r\n";
 
-          await writer.write(new TextEncoder().encode(httpReq));
-          writer.releaseLock();
+    await writer.write(new TextEncoder().encode(httpReq));
+    writer.releaseLock();
 
-          const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error("Timeout")), 4000)
-          );
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Timeout")), 4000)
+    );
 
-          const { value } = await Promise.race([reader.read(), timeoutPromise]);
-          reader.releaseLock();
-          await socket.close();
+    const { value } = await Promise.race([reader.read(), timeoutPromise]);
+    reader.releaseLock();
+    await socket.close();
 
-          const latency = Date.now() - startTime;
-          const isAlive = value && value.byteLength > 0;
+    const latency = Date.now() - startTime;
+    const isAlive = value && value.byteLength > 0;
 
-          return new Response(
-            JSON.stringify({ proxyip: Boolean(isAlive), latency: isAlive ? latency : 0 }),
-            { headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" } }
-          );
-        } catch (e) {
-          return new Response(JSON.stringify({ proxyip: false }), {
-            headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" },
-          });
-        }
-      }
+    return new Response(
+      JSON.stringify({ proxyip: Boolean(isAlive), latency: isAlive ? latency : 0 }),
+      { headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" } }
+    );
+  } catch (e) {
+    return new Response(JSON.stringify({ proxyip: false }), {
+      headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" },
+    });
+  }
+}
+
 
       // ---- 1. CEK IP KLIEN (/api/v1/myip) ----
       if (url.pathname === "/api/v1/myip" || url.pathname === "/api/v1/myip/") {
@@ -850,46 +850,80 @@ function parseP1Header(buffer) {
 // ============================================================
 // WEBSOCKET & TCP/UDP OUTBOUND HANDLER
 // ============================================================
-async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry, log) {
-  let header = responseHeader;
-  let hasIncomingData = false;
+async function websocketHandler(request, vmessUuid, targetProxyIP) {
+  const webSocketPair = new WebSocketPair();
+  const [client, webSocket] = Object.values(webSocketPair);
+  webSocket.accept();
 
-  try {
-    await remoteSocket.readable.pipeTo(
+  let addressLog = "", portLog = "";
+  const log = (info, event) => console.log("[" + addressLog + ":" + portLog + "] " + info, event || "");
+
+  const earlyDataHeader = request.headers.get("sec-websocket-protocol") || "";
+  const readableWebSocketStream = createReadableWebSocketStream(webSocket, earlyDataHeader, log);
+
+  let remoteSocketWrapper = { value: null };
+  let udpStreamWrite = null, isDNS = false;
+
+  readableWebSocketStream
+    .pipeTo(
       new WritableStream({
-        async write(chunk, controller) {
-          hasIncomingData = true;
-          if (webSocket.readyState !== WS_READY_STATE_OPEN) {
-            controller.error("webSocket closed");
+        async write(chunk) {
+          if (isDNS && udpStreamWrite) return udpStreamWrite(chunk);
+          if (remoteSocketWrapper.value) {
+            const writer = remoteSocketWrapper.value.writable.getWriter();
+            await writer.write(chunk);
+            writer.releaseLock();
             return;
           }
-          if (header) {
-            webSocket.send(await new Blob([header, chunk]).arrayBuffer());
-            header = null;
-          } else {
-            webSocket.send(chunk);
+
+          const bufferChunk = new Uint8Array(chunk);
+          const protocol = await detectProtocol(bufferChunk, vmessUuid);
+          let protocolHeader;
+
+          if (protocol === PROTOCOLS_MAP.P1) protocolHeader = parseP1Header(bufferChunk);
+          else if (protocol === PROTOCOLS_MAP.P2) protocolHeader = parseP2Header(bufferChunk);
+          else if (protocol === PROTOCOLS_MAP.P4) protocolHeader = await parseP4Header(bufferChunk, vmessUuid);
+          else if (protocol === PROTOCOLS_MAP.P3) protocolHeader = parseP3Header(bufferChunk);
+          else throw new Error("Unknown Protocol!");
+
+          addressLog = protocolHeader.addressRemote;
+          portLog = protocolHeader.portRemote + " -> " + (protocolHeader.isUDP ? "UDP" : "TCP");
+          if (protocolHeader.hasError) throw new Error(protocolHeader.message);
+
+          if (protocolHeader.isUDP) {
+            if (protocolHeader.portRemote === DNS_PORT) isDNS = true;
+            else throw new Error("UDP only support for DNS port 53");
           }
+
+          if (isDNS) {
+            const { write } = await handleUDPOutbound(webSocket, protocolHeader.version, log);
+            udpStreamWrite = write;
+            udpStreamWrite(protocolHeader.rawClientData);
+            return;
+          }
+
+          handleTCPOutbound(
+            remoteSocketWrapper,
+            protocolHeader.addressRemote,
+            protocolHeader.portRemote,
+            protocolHeader.rawClientData,
+            webSocket,
+            protocolHeader.version,
+            log,
+            targetProxyIP
+          );
         },
         close() {
-          log("remoteConnection readable closed, hasData: " + hasIncomingData);
+          log("readableWebSocketStream closed");
         },
         abort(reason) {
-          log("remoteConnection abort: " + reason);
+          log("readableWebSocketStream aborted", JSON.stringify(reason));
         },
       })
-    );
-  } catch (error) {
-    log("remoteSocketToWS error: " + (error.message || error));
-  }
+    )
+    .catch((err) => log("pipeTo error", err));
 
-  // Jika belum ada data masuk dari koneksi direct dan fungsi retry tersedia, coba lewat ProxyIP
-  if (!hasIncomingData && retry) {
-    log("retrying via proxyIP...");
-    await retry();
-    return;
-  }
-
-  safeCloseWebSocket(webSocket);
+  return new Response(null, { status: 101, webSocket: client });
 }
 
 async function handleTCPOutbound(remoteSocket, addressRemote, portRemote, rawClientData, webSocket, responseHeader, log, targetProxyIP) {
@@ -928,6 +962,46 @@ async function handleTCPOutbound(remoteSocket, addressRemote, portRemote, rawCli
   }
 }
 
+async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry, log) {
+  let header = responseHeader;
+  let hasIncomingData = false;
+
+  try {
+    await remoteSocket.readable.pipeTo(
+      new WritableStream({
+        async write(chunk, controller) {
+          hasIncomingData = true;
+          if (webSocket.readyState !== WS_READY_STATE_OPEN) {
+            controller.error("webSocket closed");
+            return;
+          }
+          if (header) {
+            webSocket.send(await new Blob([header, chunk]).arrayBuffer());
+            header = null;
+          } else {
+            webSocket.send(chunk);
+          }
+        },
+        close() {
+          log("remoteConnection readable closed, hasData: " + hasIncomingData);
+        },
+        abort(reason) {
+          log("remoteConnection abort: " + reason);
+        },
+      })
+    );
+  } catch (error) {
+    log("remoteSocketToWS error: " + (error.message || error));
+  }
+
+  if (!hasIncomingData && retry) {
+    log("retrying via proxyIP...");
+    await retry();
+    return;
+  }
+
+  safeCloseWebSocket(webSocket);
+}
 
 function base64ToArrayBuffer(base64Str) {
   if (!base64Str) return { error: null };
@@ -1021,92 +1095,6 @@ function safeCloseWebSocket(socket) {
   }
 }
 
-async function websocketHandler(request, vmessUuid, targetProxyIP) {
-  // ... (biarkan kode atasnya sama persis seperti di file Anda) ...
-
-          handleTCPOutbound(
-            remoteSocketWrapper,
-            protocolHeader.addressRemote,
-            protocolHeader.portRemote,
-            protocolHeader.rawClientData,
-            webSocket,
-            protocolHeader.version,
-            log,
-            targetProxyIP
-          );
-        },
-        // ... (biarkan kode bawahnya sama persis) ...
-
-  let addressLog = "", portLog = "";
-  const log = (info, event) => console.log("[" + addressLog + ":" + portLog + "] " + info, event || "");
-
-  const earlyDataHeader = request.headers.get("sec-websocket-protocol") || "";
-  const readableWebSocketStream = createReadableWebSocketStream(webSocket, earlyDataHeader, log);
-
-  let remoteSocketWrapper = { value: null };
-  let udpStreamWrite = null, isDNS = false;
-
-  readableWebSocketStream
-    .pipeTo(
-      new WritableStream({
-        async write(chunk) {
-          if (isDNS && udpStreamWrite) return udpStreamWrite(chunk);
-          if (remoteSocketWrapper.value) {
-            const writer = remoteSocketWrapper.value.writable.getWriter();
-            await writer.write(chunk);
-            writer.releaseLock();
-            return;
-          }
-
-          const bufferChunk = new Uint8Array(chunk);
-          const protocol = await detectProtocol(bufferChunk, vmessUuid);
-          let protocolHeader;
-
-          if (protocol === PROTOCOLS_MAP.P1) protocolHeader = parseP1Header(bufferChunk);
-          else if (protocol === PROTOCOLS_MAP.P2) protocolHeader = parseP2Header(bufferChunk);
-          else if (protocol === PROTOCOLS_MAP.P4) protocolHeader = await parseP4Header(bufferChunk, vmessUuid);
-          else if (protocol === PROTOCOLS_MAP.P3) protocolHeader = parseP3Header(bufferChunk);
-          else throw new Error("Unknown Protocol!");
-
-          addressLog = protocolHeader.addressRemote;
-          portLog = protocolHeader.portRemote + " -> " + (protocolHeader.isUDP ? "UDP" : "TCP");
-          if (protocolHeader.hasError) throw new Error(protocolHeader.message);
-
-          if (protocolHeader.isUDP) {
-            if (protocolHeader.portRemote === DNS_PORT) isDNS = true;
-            else throw new Error("UDP only support for DNS port 53");
-          }
-
-          if (isDNS) {
-            const { write } = await handleUDPOutbound(webSocket, protocolHeader.version, log);
-            udpStreamWrite = write;
-            udpStreamWrite(protocolHeader.rawClientData);
-            return;
-          }
-
-          handleTCPOutbound(
-            remoteSocketWrapper,
-            protocolHeader.addressRemote,
-            protocolHeader.portRemote,
-            protocolHeader.rawClientData,
-            webSocket,
-            protocolHeader.version,
-            log,
-            targetProxyIP // <-- Tambahkan ini
-          );
-        },
-        close() {
-          log("readableWebSocketStream closed");
-        },
-        abort(reason) {
-          log("readableWebSocketStream aborted", JSON.stringify(reason));
-        },
-      })
-    )
-    .catch((err) => log("pipeTo error", err));
-
-  return new Response(null, { status: 101, webSocket: client });
-}
 
 // ============================================================
 // FUNGSI PEMBANTU & TAMPILAN WEB (/sub)
