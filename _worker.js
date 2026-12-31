@@ -278,18 +278,16 @@ export default {
         );
       }
 
-      // ---- 2. ROUTING KONEKSI WEBSOCKET (UPGRADED ENGINE) ----
+           // ---- 2. ROUTING KONEKSI WEBSOCKET (DIRECT PROXYIP ENGINE) ----
       if (request.headers.get("Upgrade") === "websocket") {
         const decodedPath = decodeURIComponent(url.pathname);
-        prxIP = "";
-        globalThis.pxip = "";
+        let selectedProxyIP = "";
 
         // 1. Routing langsung /IP-PORT, /IP=PORT, atau /IP:PORT
         const ipPortMatch = decodedPath.match(/^\/(\d+\.\d+\.\d+\.\d+)[:=-](\d+)$/);
         if (ipPortMatch) {
-          prxIP = `${ipPortMatch[1]}:${ipPortMatch[2]}`;
-          globalThis.pxip = prxIP;
-          return await websocketHandler(request, vmessUuid);
+          selectedProxyIP = `${ipPortMatch[1]}:${ipPortMatch[2]}`;
+          return await websocketHandler(request, vmessUuid, selectedProxyIP);
         }
 
         // 2. Routing per negara (contoh: /ID, /SG, /SG2)
@@ -302,9 +300,8 @@ export default {
           const selected = countryMatch[2]
             ? filtered[parseInt(countryMatch[2], 10) - 1] || filtered[0]
             : filtered[Math.floor(Math.random() * filtered.length)];
-          prxIP = `${selected.proxyIP}:${selected.proxyPort}`;
-          globalThis.pxip = prxIP;
-          return await websocketHandler(request, vmessUuid);
+          selectedProxyIP = `${selected.proxyIP}:${selected.proxyPort}`;
+          return await websocketHandler(request, vmessUuid, selectedProxyIP);
         }
 
         // 3. Routing acak semua negara (/ALL atau /PUTAR)
@@ -312,9 +309,8 @@ export default {
           const proxies = await getProxyList(proxyBankUrl, kvProxyUrl);
           if (!proxies.length) return new Response("Daftar proxy kosong", { status: 404 });
           const selected = proxies[Math.floor(Math.random() * proxies.length)];
-          prxIP = `${selected.proxyIP}:${selected.proxyPort}`;
-          globalThis.pxip = prxIP;
-          return await websocketHandler(request, vmessUuid);
+          selectedProxyIP = `${selected.proxyIP}:${selected.proxyPort}`;
+          return await websocketHandler(request, vmessUuid, selectedProxyIP);
         }
 
         return new Response("Path WebSocket tidak valid", { status: 400 });
@@ -887,9 +883,9 @@ async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry, 
   }
 }
 
-async function handleTCPOutbound(remoteSocket, addressRemote, portRemote, rawClientData, webSocket, responseHeader, log) {
+async function handleTCPOutbound(remoteSocket, addressRemote, portRemote, rawClientData, webSocket, responseHeader, log, targetProxyIP) {
   async function connectAndWrite(address, port) {
-    const tcpSocket = connect({ hostname: address, port });
+    const tcpSocket = connect({ hostname: address, port: Number(port) });
     remoteSocket.value = tcpSocket;
     log("connected to " + address + ":" + port);
     const writer = tcpSocket.writable.getWriter();
@@ -897,18 +893,29 @@ async function handleTCPOutbound(remoteSocket, addressRemote, portRemote, rawCli
     writer.releaseLock();
     return tcpSocket;
   }
-  async function retry() {
-    const targetHost = prxIP ? prxIP.split(/[:=-]/)[0] : addressRemote;
-    const targetPort = prxIP ? parseInt(prxIP.split(/[:=-]/)[1]) : portRemote;
-    const tcpSocket = await connectAndWrite(
-      globalThis.pxip?.split(/[:=-]/)[0] || targetHost,
-      parseInt(globalThis.pxip?.split(/[:=-]/)[1]) || targetPort
-    );
-    tcpSocket.closed.catch((e) => console.log("retry closed error", e)).finally(() => safeCloseWebSocket(webSocket));
-    remoteSocketToWS(tcpSocket, webSocket, responseHeader, null, log);
+
+  async function retryWithProxy() {
+    if (!targetProxyIP) {
+      safeCloseWebSocket(webSocket);
+      return;
+    }
+    const [pHost, pPort] = targetProxyIP.split(/[:=-]/);
+    try {
+      const tcpSocket = await connectAndWrite(pHost, parseInt(pPort, 10) || portRemote);
+      tcpSocket.closed.catch(() => {}).finally(() => safeCloseWebSocket(webSocket));
+      await remoteSocketToWS(tcpSocket, webSocket, responseHeader, null, log);
+    } catch (e) {
+      log("retryWithProxy failed: " + e.message);
+      safeCloseWebSocket(webSocket);
+    }
   }
-  const tcpSocket = await connectAndWrite(addressRemote, portRemote);
-  remoteSocketToWS(tcpSocket, webSocket, responseHeader, retry, log);
+
+  try {
+    const tcpSocket = await connectAndWrite(addressRemote, portRemote);
+    await remoteSocketToWS(tcpSocket, webSocket, responseHeader, retryWithProxy, log);
+  } catch (err) {
+    await retryWithProxy();
+  }
 }
 
 function base64ToArrayBuffer(base64Str) {
@@ -1003,7 +1010,7 @@ function safeCloseWebSocket(socket) {
   }
 }
 
-async function websocketHandler(request, vmessUuid) {
+async function websocketHandler(request, vmessUuid, targetProxyIP) {
   const webSocketPair = new WebSocketPair();
   const [client, webSocket] = Object.values(webSocketPair);
   webSocket.accept();
@@ -1062,7 +1069,8 @@ async function websocketHandler(request, vmessUuid) {
             protocolHeader.rawClientData,
             webSocket,
             protocolHeader.version,
-            log
+            log,
+            targetProxyIP // <-- Tambahkan ini
           );
         },
         close() {
