@@ -238,17 +238,6 @@ export default {
           return await websocketHandler(request);
         }
 
-        // 3. Routing acak semua negara (/ALL atau /PUTAR)
-        if (/^\/(ALL|PUTAR)(\d+)?$/i.test(path)) {
-          const proxies = await getProxyList(proxyBankUrl);
-          if (!proxies.length) return new Response("Daftar proxy kosong", { status: 404 });
-          const selected = proxies[Math.floor(Math.random() * proxies.length)];
-          proxyIP = `${selected.proxyIP}:${selected.proxyPort}`;
-          return await websocketHandler(request);
-        }
-
-        return new Response("Path WebSocket tidak valid", { status: 400 });
-      }
 
         // Routing acak semua negara (/ALL atau /PUTAR)
         if (/^\/(ALL|PUTAR)(\d+)?$/i.test(path)) {
@@ -335,7 +324,7 @@ export default {
           }
         }
 
-        if (filterFormat === "v2ray") {
+                if (filterFormat === "v2ray") {
           return new Response(encodeBase64UTF8(result.join("\n")), { headers: CORS_HEADER_OPTIONS });
         }
 
@@ -349,6 +338,7 @@ export default {
 
         return new Response(result.join("\n"), { headers: CORS_HEADER_OPTIONS });
       }
+
 
       // ---- 5. HALAMAN UTAMA (REDIRECT KE /sub) ----
       if (url.pathname === "/") {
