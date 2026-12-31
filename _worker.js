@@ -206,7 +206,7 @@ export default {
         return new Response(null, { status: 204, headers: CORS_HEADER_OPTIONS });
       }
 
-      // ---- CEK STATUS PROXY (/check?target=IP:PORT) ----
+         // ---- CEK STATUS PROXY LANGSUNG VIA CLOUDFLARE SOCKETS ----
       if (url.pathname === "/check") {
         const target = url.searchParams.get("target") || "";
         const [ip, port] = target.split(":");
@@ -216,13 +216,42 @@ export default {
             headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" },
           });
         }
+
+        const targetPort = parseInt(port || "443", 10);
         const startTime = Date.now();
+
         try {
-          const checkRes = await fetch(`https://vercel.app{ip}&port=${port || 443}`);
-          const data = await checkRes.json();
-          const latency = data.delay || (Date.now() - startTime);
+          const socket = connect({ hostname: ip.trim(), port: targetPort });
+          const writer = socket.writable.getWriter();
+          const reader = socket.readable.getReader();
+
+          // Kirim permintaan HTTP ringan untuk menguji apakah proxy meneruskan trafik
+          const httpReq =
+            "GET /cdn-cgi/trace HTTP/1.1\r\n" +
+            "Host: 1.1.1.1\r\n" +
+            "User-Agent: Cloudflare-Worker-Check\r\n" +
+            "Connection: close\r\n\r\n";
+
+          await writer.write(new TextEncoder().encode(httpReq));
+          writer.releaseLock();
+
+          // Batasi waktu tunggu maksimal 3.5 detik agar tidak menggantung
+          const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error("Timeout")), 3500)
+          );
+
+          const { value } = await Promise.race([reader.read(), timeoutPromise]);
+          reader.releaseLock();
+          await socket.close();
+
+          const latency = Date.now() - startTime;
+          const responseText = value ? new TextDecoder().decode(value) : "";
+
+          // Jika mendapat balasan HTTP dari server tujuan, proxy aktif
+          const isAlive = responseText.includes("HTTP/1.1") || responseText.includes("ip=");
+
           return new Response(
-            JSON.stringify({ proxyip: Boolean(data.proxyip || data.status === "ACTIVE"), latency }),
+            JSON.stringify({ proxyip: isAlive, latency: isAlive ? latency : 0 }),
             { headers: { ...CORS_HEADER_OPTIONS, "Content-Type": "application/json" } }
           );
         } catch (e) {
@@ -231,6 +260,7 @@ export default {
           });
         }
       }
+
 
       // ---- 1. CEK IP KLIEN (/api/v1/myip) ----
       if (url.pathname === "/api/v1/myip" || url.pathname === "/api/v1/myip/") {
