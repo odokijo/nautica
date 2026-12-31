@@ -13,7 +13,7 @@ const DNS_SERVER_ADDRESS = "8.8.8.8";
 const DNS_SERVER_PORT = 53;
 const PROXY_PER_PAGE = 20;
 
-const PORTS =;
+const PORTS = new Array(443, 80);
 const PROTOCOLS = ["vmess", "vless", "trojan"];
 
 const CORS_HEADER_OPTIONS = {
